@@ -26,3 +26,6 @@ plugin/target/
 plugin/Cargo.lock
 # caches do Python
 __pycache__/
+testes/assinatura/pki/
+testes/assinatura/pdfs/
+testes/assinatura/saida*/

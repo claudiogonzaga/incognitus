@@ -21,6 +21,8 @@ mod motor;
 mod prompt;
 mod visor;
 mod acordado;
+mod assinatura;
+mod biometria;
 mod ner;
 mod outras;
 mod pastas;
@@ -769,6 +771,114 @@ fn e2e_fim<R: Runtime>(app: tauri::AppHandle<R>, estado: State<'_, Estado>, rela
     Ok(())
 }
 
+// ── assinar (01/12/2026) ───────────────────────────────────────────────────────────────────────────────────────────
+// O PDF assinado é montado na janela (modulo/assinatura.js); aqui, o certificado, a chave e os arquivos (assinatura.rs).
+
+/// Os PDFs que chegaram por `--assinar` (a Ação Rápida do Finder, o menu do Windows) antes de a janela abrir.
+struct Pendentes(Mutex<Vec<String>>);
+
+/// Os caminhos depois de `--assinar` na linha de comando (só os .pdf que existem).
+pub fn arquivos_para_assinar<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Vec<String> {
+    let mut depois = false;
+    let mut out = vec![];
+    for a in args {
+        if a == "--assinar" {
+            depois = true;
+            continue;
+        }
+        let p = PathBuf::from(&a);
+        if depois && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) && p.is_file() {
+            out.push(p.to_string_lossy().to_string());
+        }
+    }
+    out
+}
+
+/// Para o app avulso: os PDFs de uma segunda chamada (`--assinar`, com o app já aberto) vão à janela.
+pub fn entregar_para_assinar<R: Runtime>(app: &tauri::AppHandle<R>, args: Vec<String>) {
+    use tauri::Emitter;
+    let arquivos = arquivos_para_assinar(args.into_iter().map(std::ffi::OsString::from));
+    if arquivos.is_empty() {
+        return;
+    }
+    // a janela busca a lista (assinatura_pendentes) ao receber o aviso: o que chega antes de ela ouvir não se perde
+    if let Some(p) = app.try_state::<Pendentes>() {
+        p.0.lock().unwrap().extend(arquivos);
+    }
+    let _ = app.emit("incognitus-assinar", ());
+}
+
+#[tauri::command]
+fn assinatura_situacao(a: State<'_, assinatura::Assinador>) -> assinatura::Situacao {
+    a.situacao()
+}
+
+#[tauri::command]
+async fn assinatura_configurar(a: State<'_, assinatura::Assinador>, caminho: String, senha: String) -> Result<assinatura::Situacao, String> {
+    let senha = zeroize::Zeroizing::new(senha);
+    a.configurar(Path::new(&caminho), senha)
+}
+
+#[tauri::command]
+fn assinatura_esquecer(a: State<'_, assinatura::Assinador>) -> Result<(), String> {
+    a.esquecer()
+}
+
+#[tauri::command]
+fn assinatura_biometria(a: State<'_, assinatura::Assinador>, ligar: bool) -> Result<assinatura::Situacao, String> {
+    a.biometria(ligar)
+}
+
+/// Antes de um lote: a confirmação (Touch ID / Windows Hello, se ligada) e a cadeia de certificados (DER em base64).
+#[tauri::command]
+async fn assinatura_preparar(a: State<'_, assinatura::Assinador>) -> Result<Vec<String>, String> {
+    use base64::Engine;
+    let cadeia = a.preparar()?;
+    Ok(cadeia.iter().map(|c| base64::engine::general_purpose::STANDARD.encode(c)).collect())
+}
+
+/// A assinatura RSA (base64) dos atributos assinados do CMS (base64).
+#[tauri::command]
+async fn assinatura_assinar(a: State<'_, assinatura::Assinador>, dados: String) -> Result<String, String> {
+    use base64::Engine;
+    let b = base64::engine::general_purpose::STANDARD.decode(dados.as_bytes()).map_err(|e| e.to_string())?;
+    let s = a.assinar(&b)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(s))
+}
+
+/// Os bytes do PDF, crus.
+#[tauri::command]
+async fn assinatura_ler(caminho: String) -> Result<tauri::ipc::Response, String> {
+    let b = em_segundo_plano(move || std::fs::read(&caminho).map_err(|e| format!("não consegui ler {caminho}: {e}"))).await?;
+    Ok(tauri::ipc::Response::new(b))
+}
+
+/// Grava "<nome> (assinado).pdf" ao lado do original (sem sobrescrever nada) e devolve o caminho.
+#[tauri::command]
+async fn assinatura_gravar(origem: String, dados: String) -> Result<String, String> {
+    use base64::Engine;
+    em_segundo_plano(move || {
+        let b = base64::engine::general_purpose::STANDARD.decode(dados.as_bytes()).map_err(|e| e.to_string())?;
+        let destino = assinatura::destino(Path::new(&origem));
+        gravar_atomico(&destino, &b)?;
+        Ok(destino.to_string_lossy().to_string())
+    })
+    .await
+}
+
+/// (Re)instala a Ação Rápida do Finder / o item do menu do Windows.
+#[tauri::command]
+fn assinatura_acao_rapida() -> Result<Option<bool>, String> {
+    assinatura::acao_rapida::instalar()?;
+    Ok(assinatura::acao_rapida::instalada())
+}
+
+/// Os PDFs que esperam a janela (e esvazia a lista).
+#[tauri::command]
+fn assinatura_pendentes(p: State<'_, Pendentes>) -> Vec<String> {
+    std::mem::take(&mut *p.0.lock().unwrap())
+}
+
 // ── início ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// As pastas de dados e de cache do módulo (contrato, §1.1): no app avulso, a raiz das pastas do app, como sempre foi
@@ -842,7 +952,17 @@ fn montar<R: Runtime>(hospedado: bool) -> TauriPlugin<R> {
             cofre_situacao,
             cofre_chave_mostrar,
             cofre_chave_importar,
-            visor::visor_abrir
+            visor::visor_abrir,
+            assinatura_situacao,
+            assinatura_configurar,
+            assinatura_esquecer,
+            assinatura_biometria,
+            assinatura_preparar,
+            assinatura_assinar,
+            assinatura_ler,
+            assinatura_gravar,
+            assinatura_acao_rapida,
+            assinatura_pendentes
         ])
         .register_asynchronous_uri_scheme_protocol(visor::ESQUEMA, visor::servir)
         .setup(move |app, _api| {
@@ -870,6 +990,9 @@ fn montar<R: Runtime>(hospedado: bool) -> TauriPlugin<R> {
             };
             app.manage(ia::novo(&app.config().identifier, hospedado, interno.dados.clone()));
             app.manage(visor::Visor::default());
+            let servico = if hospedado { format!("{}.modulo", app.config().identifier) } else { app.config().identifier.clone() };
+            app.manage(assinatura::Assinador::novo(&interno.dados, &servico));
+            app.manage(Pendentes(Mutex::new(arquivos_para_assinar(std::env::args_os().skip(1)))));
             app.manage(Estado(Arc::new(interno)));
             Ok(())
         })
@@ -950,7 +1073,7 @@ mod testes {
         // cada comando do build.rs está no conjunto `default`; o `api` só tem comandos que existem
         let build = include_str!("../build.rs");
         let comandos: Vec<String> = build.split('"').skip(1).step_by(2).map(|c| c.to_string()).collect();
-        assert_eq!(comandos.len(), 59);
+        assert_eq!(comandos.len(), 69);
         let toml = include_str!("../permissions/default.toml");
         let (padrao, api) = toml.split_once("[[set]]").expect("o conjunto api");
         for c in &comandos {

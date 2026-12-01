@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import paginaWeb from './pagina_web.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const raiz = path.join(aqui, '..');
@@ -27,6 +28,8 @@ copiarPasta(path.join(raiz, 'modulo'), saida, (n) => n === 'modulo.json');
 // a camada do navegador
 fs.writeFileSync(path.join(saida, 'tauri-web.js'), fs.readFileSync(path.join(aqui, 'tauri-web.js'), 'utf8').replace('__VERSAO__', versao));
 copiar(path.join(aqui, 'web.css'), path.join(saida, 'web.css'));
+// só da web: os três níveis da anonimização e a revisão profunda pelo Qwen do servidor (o aplicativo não tem o Qwen)
+copiar(path.join(aqui, 'niveis.js'), path.join(saida, 'niveis.js'));
 // as bibliotecas
 const v = path.join(saida, 'vendor');
 copiar(path.join(nm, 'pdfjs-dist/build/pdf.min.mjs'), path.join(v, 'pdfjs/pdf.min.mjs'));
@@ -44,6 +47,9 @@ copiar(path.join(nm, 'pdf-lib/dist/pdf-lib.min.js'), path.join(v, 'pdf-lib.min.j
 copiar(path.join(nm, '@pdf-lib/fontkit/dist/fontkit.umd.min.js'), path.join(v, 'fontkit.umd.min.js'));
 copiar(path.join(raiz, 'plugin/recursos/fontes/DejaVuSansMono.ttf'), path.join(v, 'fontes/DejaVuSansMono.ttf'));
 copiar(path.join(raiz, 'plugin/recursos/fontes/LICENSE_DEJAVU'), path.join(v, 'fontes/LICENSE_DEJAVU'));
+// Assinar na web: o node-forge abre o .pfx e faz a assinatura RSA na própria aba (carregado só ao configurar o certificado)
+copiar(path.join(nm, 'node-forge/dist/forge.min.js'), path.join(v, 'forge/forge.min.js'));
+copiar(path.join(nm, 'node-forge/LICENSE'), path.join(v, 'forge/LICENSE'));
 
 // a página: a folha da web e, antes de tudo, as bibliotecas e a camada do navegador
 const pag = path.join(saida, 'index.html');
@@ -53,6 +59,10 @@ if (!h.includes(antes)) throw new Error('index.html mudou: não achei ' + antes)
 h = h.replace(antes, ['vendor/jszip.min.js', 'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'vendor/tesseract/tesseract.min.js', 'tauri-web.js']
   .map((s) => '<script src="' + s + '"></script>').join('\n') + '\n' + antes);
 h = h.replace('<link rel="stylesheet" href="estilo.css">', '<link rel="stylesheet" href="estilo.css">\n<link rel="stylesheet" href="web.css">');
+for (const [de, para] of paginaWeb) {
+  if (!h.includes(de)) throw new Error('index.html mudou: não achei o trecho da web ' + JSON.stringify(de.slice(0, 80)));
+  h = h.replace(de, para);
+}
 h = h.replace('<title>Incognitus</title>', '<title>Incognitus web</title>\n<meta name="robots" content="noindex, nofollow">');
 fs.writeFileSync(pag, h);
 

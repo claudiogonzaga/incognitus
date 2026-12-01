@@ -1,5 +1,5 @@
 //! O chaveiro do sistema: o Keychain no Mac e o Gerenciador de Credenciais no Windows. Guarda a chave da Anthropic de
-//! quem usa o app e a renovação do login do Google (google.rs). Nada disso vai a arquivo, a log ou ao JavaScript da
+//! quem usa o app, a renovação do login do Google (google.rs) e a senha do certificado A1 do Assinar (assinatura.rs). Nada disso vai a arquivo, a log ou ao JavaScript da
 //! janela: quem lê é só o Rust, na hora de chamar a API. (Vem do Graphé Desktop, src-tauri/src/chaveiro.rs.)
 //! O serviço é o identificador do app avulso, com ".modulo" no fim quando hospedado (MODULOS.md do Graphé Desktop).
 

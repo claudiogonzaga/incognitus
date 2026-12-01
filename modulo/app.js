@@ -2773,6 +2773,7 @@ function mostrarAba(qual) {
   estado.aba = qual;
   $('aba_anon').hidden = qual !== 'anon';
   $('aba_reid').hidden = qual !== 'reid';
+  $('aba_assinar').hidden = qual !== 'assinar';   // Assinar (01/12/2026): assinar_janela.js
   $('aba_bt_anon').classList.toggle('ativa', qual === 'anon');
   $('aba_bt_reid').classList.toggle('ativa', qual === 'reid');
 }
@@ -3350,6 +3351,7 @@ function ligar() {
     if (t !== 'drop') return;
     const paths = ev.payload.paths || [];
     if (estado.aba === 'reid') { soltarReid(paths); return; }
+    if (estado.aba === 'assinar') { window.AssinarJanela.soltar(paths); return; }
     const minutas = card ? paths.filter((c) => ['docx', 'txt', 'md'].includes(extDe(c))) : [];
     if (minutas.length) reidNoCard(card.dataset.mapaCaso, minutas);
     const resto = paths.filter((c) => !minutas.includes(c));

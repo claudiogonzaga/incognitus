@@ -25,6 +25,9 @@ const COMANDOS: &[&str] = &[
     "ia_prompt_ler", "ia_enviar", "ia_modelos", "ia_pasta_listar", "ia_gdocs_enviar", "cofre_situacao", "cofre_chave_mostrar", "cofre_chave_importar", "abrir_feedback",
     // o 👁: o PDF numa janela do próprio app
     "visor_abrir",
+    // assinar: o certificado A1 (a senha no chaveiro), a assinatura dos atributos e a leitura/gravação dos PDFs
+    "assinatura_situacao", "assinatura_configurar", "assinatura_esquecer", "assinatura_biometria", "assinatura_preparar",
+    "assinatura_assinar", "assinatura_ler", "assinatura_gravar", "assinatura_acao_rapida", "assinatura_pendentes",
 ];
 
 fn main() {

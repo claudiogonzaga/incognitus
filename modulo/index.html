@@ -19,6 +19,7 @@
   </div>
   <div class="topo-direita">
     <button id="bt_motor" class="selo" hidden>motor …</button>
+    <button id="bt_assinar" class="ghost pequeno com-icone" title="Assinar PDFs com o seu certificado digital ICP-Brasil (A1): arraste os PDFs e eles saem assinados"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.3V21h3.7l10.9-10.9-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7zM12 21h9v-2h-7z"/></svg>Assinar</button>
     <button id="bt_sobre" class="ghost pequeno com-icone" title="O que é anonimizar e pseudonimizar pela lei, o que o Incognitus faz e os limites dele"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 6h2v7h-2zm0-3h2v2h-2z"/></svg>Sobre</button>
     <button id="bt_ajustes" class="ghost pequeno com-icone" title="Configurações, Aprendizado e Fale com o desenvolvedor"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.700 1l-2.400-1-2 3.400 2 1.600a7.600 7.600 0 0 0 0 2l-2 1.600 2 3.400 2.400-1a7.400 7.400 0 0 0 1.700 1l.4 2.500h4l.4-2.500a7.400 7.400 0 0 0 1.700-1l2.400 1 2-3.400zM13 15.200a3.200 3.200 0 1 1 0-6.400 3.200 3.200 0 0 1 0 6.400z"/></svg>Configurações</button>
   </div>
@@ -113,6 +114,35 @@
       </div>
     </div>
     <ol id="reid_lista"></ol>
+  </section>
+</main>
+
+<main id="aba_assinar" hidden>
+  <section id="assinar_secao">
+    <div class="linha topo">
+      <h2>Assinar</h2>
+      <span id="ass_cert" class="suave"></span>
+      <div class="topo-direita"><button id="bt_ass_voltar" class="ghost pequeno">← Mesa de trabalho</button></div>
+    </div>
+    <div id="ass_config" hidden>
+      <p class="dica">Uma vez só: escolha o seu certificado A1 (o arquivo <b>.pfx</b> ou <b>.p12</b>) e digite a senha dele.
+        <span class="so-app">A senha fica no chaveiro do sistema (Keychain no Mac, Gerenciador de Credenciais no Windows); a chave não sai deste computador.</span>
+        <span class="so-web">O certificado e a senha ficam só na memória desta aba: nada vai ao servidor nem fica no navegador; ao fechar a aba, somem.</span></p>
+      <div class="linha">
+        <button type="button" id="bt_ass_pfx" class="ghost">Escolher o certificado…</button>
+        <span id="ass_pfx_nome" class="suave"></span>
+      </div>
+      <div class="linha">
+        <input id="ass_senha" type="password" autocomplete="off" spellcheck="false" placeholder="Senha do certificado">
+        <button type="button" id="bt_ass_guardar" class="anonimizar" disabled>Guardar</button>
+      </div>
+      <div id="ass_cfg_msg" class="msg-erro" hidden></div>
+    </div>
+    <div id="ass_alvo" class="vazio alvo-assinar" hidden>
+      <b>Arraste os PDFs para cá</b> e eles saem assinados<span class="so-app">, na mesma pasta, como “… (assinado).pdf”</span><span class="so-web"> (vários vêm num .zip)</span>.
+      <div><button type="button" id="bt_ass_pdfs" class="ghost pequeno">ou escolha os PDFs…</button></div>
+    </div>
+    <ol id="ass_lista"></ol>
   </section>
 </main>
 
@@ -414,6 +444,28 @@
     <div class="linha"><button type="button" id="bt_inst_padrao" class="ghost pequeno">Restaurar o padrão</button></div>
     <label class="opcao"><input id="op_checar" type="checkbox"> <span>Procurar atualizações ao abrir o Incognitus (<span class="so-avulso">do aplicativo e </span>das regras)</span></label>
 
+    <h2>Assinatura digital</h2>
+    <div id="ass_ajustes">
+      <p class="dica" id="ass_aj_cert"></p>
+      <label for="op_ass_carimbo">Carimbo visível (em todas as páginas)</label>
+      <select id="op_ass_carimbo">
+        <option value="rodape-centro">Rodapé, no centro (padrão)</option>
+        <option value="rodape-esquerda">Rodapé, à esquerda</option>
+        <option value="rodape-direita">Rodapé, à direita</option>
+        <option value="cabecalho-esquerda">Cabeçalho, à esquerda</option>
+        <option value="cabecalho-centro">Cabeçalho, no centro</option>
+        <option value="cabecalho-direita">Cabeçalho, à direita</option>
+        <option value="nenhum">Sem carimbo visível</option>
+      </select>
+      <label class="opcao so-app" id="ass_bio_rotulo"><input id="op_ass_bio" type="checkbox"> <span>Pedir <span id="ass_bio_nome">Touch ID</span> antes de assinar</span></label>
+      <div class="linha">
+        <button type="button" id="bt_ass_trocar" class="ghost pequeno">Trocar o certificado</button>
+        <button type="button" id="bt_ass_esquecer" class="ghost pequeno">Esquecer o certificado</button>
+        <button type="button" id="bt_ass_acao" class="ghost pequeno so-app so-avulso"></button>
+      </div>
+      <div id="ass_aj_msg" class="suave"></div>
+    </div>
+
     <h2 id="ia_titulo">🧠 Melhor Próximo Ato</h2>
     <p class="dica">O botão <b>🧠 Gerar minuta</b> do card manda à Anthropic, com a <b>sua</b> chave, o texto <b>anonimizado</b>
       do caso e o <b>seu</b> prompt, e traz a análise e a minuta, que voltam aos nomes reais com o mapa do caso. O mapa não sai
@@ -559,5 +611,7 @@
 <script src="busca.js"></script>
 <script src="app.js"></script>
 <script src="minuta_modelo.js"></script>
+<script src="assinatura.js"></script>
+<script src="assinar_janela.js"></script>
 </body>
 </html>

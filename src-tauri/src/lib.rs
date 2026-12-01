@@ -63,7 +63,16 @@ pub fn run() {
     // 18/11/2026 (pedido do usuário): a janela nascia como uma tela de uma cor só até a página carregar. Agora ela nasce
     // escondida e aparece com a página pronta (o fundo romano já pintado); se o aviso de página pronta não vier, aparece
     // em 4 segundos de qualquer jeito.
-    montar(tauri::Builder::default())
+    // o single-instance vem primeiro (contrato do plugin); fica fora do `montar` para os testes não o registrarem
+    let inicio = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        tauri_plugin_anonimizacao::entregar_para_assinar(app, args);
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    montar(inicio)
         .on_page_load(|webview, carga| {
             if matches!(carga.event(), tauri::webview::PageLoadEvent::Finished) && webview.label() == "main" {
                 let _ = webview.window().show();

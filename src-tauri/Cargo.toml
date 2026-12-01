@@ -1,6 +1,6 @@
 [package]
 name = "incognitus"
-version = "0.9.7"
+version = "0.10.0"
 description = "Incognitus — anonimização de PDFs em lote com o motor do Graphé"
 edition = "2021"
 publish = false
@@ -15,6 +15,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# Assinar: a segunda chamada do app (`--assinar <PDFs>`, da Ação Rápida do Finder ou do menu do Windows) entrega os
+# arquivos à janela que já está aberta, em vez de abrir outro Incognitus
+tauri-plugin-single-instance = "2"
 # o plugin `anonimizacao`: a fila de PDFs, os sidecars, o PDF anonimizado, a reidentificação, o motor e os Ajustes
 tauri-plugin-anonimizacao = { path = "../plugin" }
 serde = { version = "1", features = ["derive"] }

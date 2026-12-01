@@ -760,20 +760,62 @@ function aoArrastar(cb) {
   return Promise.resolve(() => {});
 }
 
-/** O visor: o PDF numa janela por cima da página (um pop-up seria barrado). */
+/** O visor: o PDF numa janela por cima da página (um pop-up seria barrado). Desenhado pelo pdf.js, página a página, em
+ *  <canvas> (01/12/2026: o leitor de PDF embutido do navegador, num <iframe>, aparecia quebrado em alguns navegadores,
+ *  porque o blob herda a política de conteúdo da página e o leitor do Chrome é um componente à parte). Funciona igual
+ *  em qualquer navegador; Baixar entrega o arquivo para o leitor do sistema. */
 async function visor(caminho, rotulo) {
   const a = await arq(caminho);
   if (!a) throw 'não achei ' + nomeDe(caminho);
-  const u = URL.createObjectURL(a.blob);
   const d = document.createElement('dialog');
   d.className = 'web-visor';
-  d.innerHTML = '<div class="linha"><b></b><span class="cresce"></span><button type="button" class="ghost pequeno" data-baixar>Baixar</button><button type="button" class="pequeno" data-fechar>Fechar</button></div><iframe></iframe>';
+  d.innerHTML = '<div class="linha"><b></b><span class="cresce suave" data-info></span><button type="button" class="ghost pequeno" data-menos title="Diminuir">−</button>' +
+    '<button type="button" class="ghost pequeno" data-mais title="Aumentar">+</button><button type="button" class="ghost pequeno" data-baixar>Baixar</button>' +
+    '<button type="button" class="pequeno" data-fechar>Fechar</button></div><div class="folhas" tabindex="0"></div>';
   d.querySelector('b').textContent = rotulo || a.nome;
-  d.querySelector('iframe').src = u;
+  const folhas = d.querySelector('.folhas'), info = d.querySelector('[data-info]');
+  let doc = null, zoom = 1, observador = null, fechado = false;
   d.querySelector('[data-fechar]').onclick = () => { d.close(); };
   d.querySelector('[data-baixar]').onclick = () => baixar(a.blob, a.nome);
-  d.addEventListener('close', () => { d.remove(); URL.revokeObjectURL(u); });
+  d.addEventListener('close', () => { fechado = true; if (observador) observador.disconnect(); if (doc) doc.destroy(); d.remove(); });
   document.body.appendChild(d); d.showModal();
+  const desenharTudo = async () => {
+    if (observador) observador.disconnect();
+    folhas.innerHTML = '';
+    const largura = Math.max(200, (folhas.clientWidth - 24) * zoom), dpr = window.devicePixelRatio || 1;
+    observador = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { observador.unobserve(e.target); pintar(e.target); } }), { root: folhas, rootMargin: '600px 0px' });
+    const p1 = await doc.getPage(1), v1 = p1.getViewport({ scale: 1 });
+    for (let n = 1; n <= doc.numPages; n++) {
+      const c = document.createElement('canvas');
+      c.dataset.pagina = n; c.style.width = largura + 'px'; c.style.height = Math.round(largura * v1.height / v1.width) + 'px';
+      c.dataset.largura = largura; c.dataset.dpr = dpr;
+      folhas.appendChild(c); observador.observe(c);
+    }
+  };
+  async function pintar(c) {
+    if (fechado) return;
+    try {
+      const pg = await doc.getPage(+c.dataset.pagina), v0 = pg.getViewport({ scale: 1 });
+      const escala = +c.dataset.largura / v0.width, v = pg.getViewport({ scale: escala * +c.dataset.dpr });
+      c.width = Math.floor(v.width); c.height = Math.floor(v.height); c.style.height = Math.round(v.height / +c.dataset.dpr) + 'px';
+      await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
+    } catch (e) { if (!fechado) c.replaceWith(Object.assign(document.createElement('p'), { className: 'msg-erro', textContent: 'A página ' + c.dataset.pagina + ' não abriu: ' + ((e && e.message) || e) })); }
+  }
+  const mudar = (f) => { zoom = Math.min(3, Math.max(0.5, zoom * f)); if (doc) desenharTudo(); };
+  d.querySelector('[data-menos]').onclick = () => mudar(1 / 1.2);
+  d.querySelector('[data-mais]').onclick = () => mudar(1.2);
+  try {
+    info.textContent = 'abrindo…';
+    const m = await pdfjs();
+    doc = await m.getDocument({ data: new Uint8Array(await a.blob.arrayBuffer()), isEvalSupported: false, useSystemFonts: true }).promise;
+    if (fechado) { doc.destroy(); return; }
+    info.textContent = doc.numPages + (doc.numPages === 1 ? ' página' : ' páginas');
+    await desenharTudo();
+  } catch (e) {
+    info.textContent = '';
+    folhas.innerHTML = '';
+    folhas.appendChild(Object.assign(document.createElement('p'), { className: 'msg-erro', textContent: 'Não consegui mostrar o PDF aqui (' + ((e && e.message) || e) + '). Use Baixar para abri-lo no leitor do computador.' }));
+  }
 }
 
 /** "Revelar" no navegador: o arquivo é baixado; uma pasta vira um .zip. */
@@ -785,6 +827,96 @@ async function revelar(caminho) {
   if (!lista.length) throw 'não achei ' + nomeDe(caminho);
   for (const x of lista) z.file(x.caminho.slice(p.length), x.blob);
   baixar(await z.generateAsync({ type: 'blob' }), nomeDe(caminho) + '.zip');
+}
+
+// ── Assinar (01/12/2026) ─────────────────────────────────────────────────────────────────────────────────────────
+// O certificado A1 e a senha ficam SÓ na memória desta aba (nada no IndexedDB, no localStorage ou no servidor); ao
+// fechar a aba, somem. O .pfx é aberto pelo node-forge (inclusive os antigos, com RC2/3DES) e a assinatura RSA é feita
+// aqui; o PDF assinado é montado pelo módulo (assinatura.js). Os PDFs assinados ficam na memória até o download.
+const ass = { pfx: null, chave: null, cadeia: null, titular: '', emissor: '', validoAte: '', saidas: new Map(), n: 0 };
+let forgeP = null;
+const forgeJs = () => (window.forge ? Promise.resolve(window.forge) : forgeP || (forgeP = new Promise((ok, falha) => {
+  const sc = document.createElement('script');
+  sc.src = BASE + 'vendor/forge/forge.min.js';
+  sc.onload = () => ok(window.forge);
+  sc.onerror = () => { forgeP = null; falha('Não consegui carregar o leitor de certificados.'); };
+  document.head.appendChild(sc);
+})));
+const b64de = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const b64para = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const binParaBytes = (bin) => { const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i) & 0xff; return u; };
+const bytesParaBin = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return s; };
+
+/** O seletor de arquivo só para o certificado: os bytes vão para a memória (não para o armazenamento do navegador). */
+function escolherCertificado() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.pfx,.p12'; inp.style.display = 'none';
+  document.body.appendChild(inp);
+  return new Promise((ok) => {
+    inp.onchange = async () => {
+      const f = (inp.files || [])[0];
+      inp.remove();
+      if (!f) return ok(null);
+      if (ass.pfx) ass.pfx.fill(0);
+      ass.pfx = new Uint8Array(await f.arrayBuffer());
+      ok('memoria:' + f.name);
+    };
+    window.addEventListener('focus', () => setTimeout(() => { if (!inp.files || !inp.files.length) { inp.remove(); ok(null); } }, 800), { once: true });
+    inp.click();
+  });
+}
+function situacaoAss() {
+  return { configurado: !!ass.chave, titular: ass.titular, emissor: ass.emissor, validoAte: ass.validoAte, biometria: false, biometriaDisponivel: false, acaoRapida: null };
+}
+async function configurarAss({ senha }) {
+  if (!ass.pfx) throw 'Escolha o certificado primeiro.';
+  const forge = await forgeJs();
+  let p12;
+  try {
+    p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(bytesParaBin(ass.pfx)), senha);
+  } catch (e) {
+    throw /MAC|password|Invalid/i.test(String((e && e.message) || e)) ? 'Senha errada para este certificado.' : 'Não consegui abrir o certificado (' + ((e && e.message) || e) + ').';
+  } finally {
+    ass.pfx.fill(0); ass.pfx = null;
+  }
+  const o = forge.pki.oids;
+  const sacos = (t) => (p12.getBags({ bagType: t })[t] || []);
+  const chave = sacos(o.pkcs8ShroudedKeyBag).concat(sacos(o.keyBag)).map((b) => b.key).find((k) => k && k.n);
+  if (!chave) throw 'O certificado não tem uma chave RSA que o Incognitus saiba usar.';
+  const certs = sacos(o.certBag).map((b) => b.cert).filter(Boolean);
+  const folha = certs.find((c) => c.publicKey && c.publicKey.n && c.publicKey.n.equals(chave.n));
+  if (!folha) throw 'O certificado da chave não veio dentro do .pfx.';
+  const cadeia = [folha];
+  for (let atual = folha, i = 0; i < 8 && !atual.isIssuer(atual); i++) {
+    const prox = certs.find((c) => c !== atual && atual.isIssuer(c));
+    if (!prox) break;
+    cadeia.push(prox); atual = prox;
+  }
+  const cn = (n) => { const a = n.getField('CN'); return a ? String(a.value) : ''; };
+  const decod = (s) => { try { return decodeURIComponent(escape(s)); } catch (e) { return s; } };   // o forge devolve UTF-8 cru
+  ass.chave = chave;
+  ass.cadeia = cadeia.map((c) => binParaBytes(forge.asn1.toDer(forge.pki.certificateToAsn1(c)).getBytes()));
+  ass.titular = decod(cn(folha.subject)).replace(/:\s*\d{11,14}\s*$/, '').trim();
+  ass.emissor = decod(cn(folha.issuer));
+  ass.validoAte = folha.validity.notAfter.toISOString().slice(0, 10);
+  return situacaoAss();
+}
+async function assinarAss({ dados }) {
+  if (!ass.chave) throw 'O certificado não está configurado nesta aba.';
+  const forge = await forgeJs();
+  const md = forge.md.sha256.create();
+  md.update(bytesParaBin(b64de(dados)));
+  return b64para(binParaBytes(ass.chave.sign(md)));
+}
+async function entregarAss({ caminhos }) {
+  const arqs = caminhos.map((c) => ass.saidas.get(c)).filter(Boolean);
+  if (arqs.length === 1) baixar(new Blob([arqs[0].bytes], { type: 'application/pdf' }), arqs[0].nome);
+  else if (arqs.length > 1) {
+    const z = new JSZip(), usados = new Set();
+    for (const a of arqs) { let n = a.nome, k = 2; while (usados.has(n)) n = a.nome.replace(/\.pdf$/i, '') + ' ' + k++ + '.pdf'; usados.add(n); z.file(n, a.bytes); }
+    baixar(await z.generateAsync({ type: 'blob' }), 'assinados ' + carimbo() + '.zip');
+  }
+  for (const c of caminhos) ass.saidas.delete(c);
 }
 
 // ── os comandos ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -911,6 +1043,24 @@ const comandos = {
     baixar(x.blob, x.nome);
   },
   revelar: ({ caminho }) => revelar(caminho),
+  assinatura_situacao: () => situacaoAss(),
+  assinatura_escolher_certificado: () => escolherCertificado(),
+  assinatura_configurar: (a) => configurarAss(a),
+  assinatura_esquecer: () => { ass.chave = null; ass.cadeia = null; ass.titular = ass.emissor = ass.validoAte = ''; if (ass.pfx) { ass.pfx.fill(0); ass.pfx = null; } },
+  assinatura_biometria: () => naoNaWeb('a confirmação biométrica'),
+  assinatura_preparar: () => { if (!ass.cadeia) throw 'O certificado não está configurado nesta aba.'; return ass.cadeia.map(b64para); },
+  assinatura_assinar: (a) => assinarAss(a),
+  assinatura_ler: async ({ caminho }) => { const a = await arq(caminho); if (!a) throw 'não achei ' + nomeDe(caminho); return a.blob.arrayBuffer(); },
+  assinatura_gravar: async ({ origem, dados }) => {
+    const nome = Assinatura.nomeAssinado(nomeDe(origem).replace(/\.pdf$/i, '')), c = '/Assinados/' + (++ass.n) + '/' + nome;
+    ass.saidas.set(c, { nome, bytes: b64de(dados) });
+    // o original veio para o navegador só para ser assinado: sai do armazenamento
+    if (/^\/Arquivos\//.test(normal(origem))) await tx('arquivos', 'readwrite', (s) => { s.delete(normal(origem)); }).catch(() => {});
+    return c;
+  },
+  assinatura_entregar: (a) => entregarAss(a),
+  assinatura_acao_rapida: () => null,
+  assinatura_pendentes: () => [],
   visor_abrir: ({ caminho, rotulo }) => visor(caminho, rotulo),
   abrir_feedback: () => { window.open(URL_FEEDBACK, '_blank', 'noopener'); },
 

@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "O que a janela do Incognitus usa: a fila de PDFs (pdftotext e OCR), o PDF anonimizado, a reidentificação, o motor e a atualização assinada dele, os Ajustes, o teste de ponta a ponta, o 🧠 Melhor Próximo Ato (chave, login do Google, prompt e envio à Anthropic) e o 👁 (o PDF numa janela do app)."
+description = "O que a janela do Incognitus usa: a fila de PDFs (pdftotext e OCR), o PDF anonimizado, a reidentificação, o motor e a atualização assinada dele, os Ajustes, o teste de ponta a ponta, o 🧠 Melhor Próximo Ato (chave, login do Google, prompt e envio à Anthropic) e o 👁 (o PDF numa janela do app) e o Assinar (o certificado A1 e a assinatura PAdES)."
 permissions = [
   "allow-info", "allow-info-app", "allow-registrar", "allow-revelar", "allow-ajustes-ler", "allow-ajustes-gravar", "allow-acordado",
   "allow-preparar-arquivo", "allow-extrair-texto", "allow-ocr-pagina", "allow-limpar-arquivo", "allow-texto-documento",
@@ -15,6 +15,8 @@ permissions = [
   "allow-ia-situacao", "allow-ia-chave-guardar", "allow-ia-chave-apagar", "allow-ia-google-entrar", "allow-ia-google-cancelar", "allow-ia-google-sair",
   "allow-ia-prompt-ler", "allow-ia-enviar", "allow-ia-modelos", "allow-ia-pasta-listar", "allow-ia-gdocs-enviar", "allow-cofre-situacao", "allow-cofre-chave-mostrar", "allow-cofre-chave-importar",
   "allow-visor-abrir", "allow-abrir-feedback",
+  "allow-assinatura-situacao", "allow-assinatura-configurar", "allow-assinatura-esquecer", "allow-assinatura-biometria", "allow-assinatura-preparar",
+  "allow-assinatura-assinar", "allow-assinatura-ler", "allow-assinatura-gravar", "allow-assinatura-acao-rapida", "allow-assinatura-pendentes",
 ]
 
 # O que o hospedeiro (Graphé Desktop) chama da janela principal dele para ler os autos no MPA: a cópia temporária do PDF,

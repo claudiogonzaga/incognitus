@@ -216,6 +216,48 @@ e cola os pedaços.
   `google_cliente.json` na pasta de dados do app, ou `INCOGNITUS_GOOGLE_CLIENT_ID`/`_SECRET` no ambiente do build.
   Sem ele, o Google Docs não abre (o arquivo .txt/.md continua valendo).
 
+### Assinar (01/12/2026)
+
+**✒ Assinar**, no alto da janela: arraste os PDFs para a área do Assinar e eles saem assinados, na mesma pasta, como
+`<nome> (assinado).pdf` (o original não muda; se o nome já existe, `(assinado 2)`…). No Finder, selecione os PDFs e use
+**Ações Rápidas → Assinar com o Incognitus** (no Windows, o item **Assinar com o Incognitus** do menu do botão direito):
+os arquivos vão para o Incognitus, que assina sem perguntar nada. Na web, os PDFs assinados vêm por download (vários num
+.zip).
+
+- **Uma vez só**: escolha o certificado **A1** (.pfx ou .p12) e digite a senha. No aplicativo, a senha vai para o
+  chaveiro do sistema (Keychain no Mac, Gerenciador de Credenciais no Windows) e uma cópia do .pfx (que continua cifrado
+  pela senha) fica na pasta de dados do app; a Ação Rápida / o item do menu se instalam sozinhos. Depois, nada se digita.
+  Nas **Configurações → Assinatura digital**: pedir Touch ID (ou Windows Hello) antes de cada lote, **esquecer** o
+  certificado (apaga a cópia e a senha), a posição do carimbo. Na web, o .pfx e a senha ficam só na memória da aba: nada
+  vai ao servidor, ao localStorage ou ao IndexedDB; ao fechar a aba, somem.
+- **O carimbo**: no rodapé de todas as páginas, pequeno, "Assinado digitalmente por NOME em dd/mm/aaaa hh:mm —
+  ICP-Brasil" (o nome do titular sem o CPF). É a aparência da própria assinatura: um campo de assinatura com um widget
+  por página (clicar nele mostra a assinatura). Outra assinatura no mesmo PDF empilha o seu carimbo uma linha acima. Nas
+  Configurações: rodapé ou cabeçalho, esquerda, centro ou direita, ou sem carimbo visível.
+- **A assinatura** (`modulo/assinatura.js`, a mesma no aplicativo e na web): **PAdES**, embutida no PDF, que continua PDF
+  (o SISDIA só aceita PDF), uma assinatura criptográfica por documento, em **atualização incremental** (as assinaturas
+  anteriores continuam válidas); CMS SignedData com SHA-256 e sha256WithRSAEncryption; atributos assinados content-type,
+  message-digest, signing-certificate-v2 (só o do signatário) e signature-policy-identifier da política
+  **PA_PAdES_AD_RB v1.3** da ICP-Brasil (OID 2.16.76.1.7.1.11.1.3, hash SHA-256 da política e a URI dela, conferidos na
+  LPA_PAdES.der do repositório da AC Raiz); sem signing-time e sem atributo não assinado (a política proíbe; a hora vai no
+  `/M`); a cadeia que veio no .pfx no CMS. PDF protegido por senha e PDF certificado sem permitir alterações (DocMDP 1) são
+  recusados, com uma frase curta.
+- **O dicionário da assinatura**: `/Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached` (o padrão ETSI, que o Adobe
+  Reader e o pyHanko validam). A política v1.3 pede `/PBAD_PAdES` e `/PBAD.PAdES`, que o Adobe e o pyHanko não conhecem; o
+  motor também gera esse perfil (`assinaturaPerfil: "pbad"` nos ajustes), e a escolha final depende do teste com o
+  certificado real no validar.iti.gov.br (ver Pendências).
+- **Quem segura a chave**: no aplicativo, o Rust (`plugin/src/assinatura.rs`, com `p12-keystore`, que lê também os .pfx
+  antigos com RC2/3DES, e `ring` para a RSA): a janela manda os atributos assinados e recebe só a assinatura; a chave
+  decifrada fica na memória 2 minutos sem uso e some; senha e chave são zeradas (`zeroize`). Na web, o `node-forge` na
+  própria aba. A leitura do PDF é do `pdf-lib` (só leitura: objetos, páginas, object streams); a atualização incremental,
+  com tabela clássica ou xref stream conforme o original, é escrita pelo `assinatura.js`.
+- **Testes**: `sh testes/assinatura/rodar.sh` (no CI, o job `assinatura`): PKI de teste (raiz → intermediária → titular
+  fictício, .pfx moderno e antigo), PDFs de vários geradores (Google Docs, Word com object streams e xref stream,
+  escaneado, PJe já assinado, páginas giradas com CropBox, formulário, linearizado, com senha), assinatura nos dois perfis
+  e nas posições do carimbo, nova assinatura sobre os assinados, e a validação pelo pyHanko (íntegra, válida, confiável
+  pela raiz de teste, cobertura, política e hash, e as anteriores intactas, com a mudança classificada como
+  preenchimento de formulário).
+
 ### Reidentificar
 
 **No card do caso** (14/11/2026, pedido do Promotor): a minuta que a IA escreveu sobre os autos anonimizados volta aos
@@ -426,6 +468,14 @@ A versão do `modulo.json`, a do `plugin/Cargo.toml` e a do app (`src-tauri/Carg
 
 ## Pendências (09/11/2026)
 
+- **Assinar, com o certificado real** (01/12/2026): o validar.iti.gov.br só analisa assinatura de certificado ICP-Brasil
+  (com a cadeia de teste, responde "apenas assinaturas desconhecidas"). Falta: assinar um PDF com o A1 real nos dois
+  perfis do dicionário (o ETSI, padrão, e o PBAD da política v1.3) e passar os dois no validador do ITI e no Adobe
+  Reader; ficar com o que o ITI aprovar (se for só o PBAD, o Adobe mostra a assinatura como não verificável). Também:
+  conferir a Ação Rápida no Finder e o menu do Windows num computador de verdade. **Fase 2**: token A3 (PKCS#11) — o
+  motor já só pede a cadeia e a assinatura dos atributos; basta outra origem para a chave no `assinatura.rs`
+  (`cryptoki`); e AD-RT (carimbo do tempo de uma ACT ICP-Brasil), que a política v1.3 de AD-RB não permite.
+
 - **Regras que atualizam sem reinstalar**: o repositório público só das regras (`claudiogonzaga/incognitus-motor`) não
   foi criado. As regras já estão públicas, no repositório do app, e hoje chegam com a versão nova dele (botão Atualizar).
   Para as regras atualizarem sozinhas, entre uma versão e outra do app: `gh repo create claudiogonzaga/incognitus-motor
@@ -460,15 +510,16 @@ A versão do `modulo.json`, a do `plugin/Cargo.toml` e a do app (`src-tauri/Carg
 
 ```
 motor/            motor.js (gerado), manifesto + assinatura, casos.json, chave_publica.txt; fonte/: ambiente.js e api.js
-modulo/           a janela (HTML/JS/CSS simples), worker.js (o motor no Web Worker), casos.js, motor/ (o embutido) e o
+modulo/           a janela (HTML/JS/CSS simples), assinatura.js e assinar_janela.js (o Assinar), worker.js (o motor no Web Worker), casos.js, motor/ (o embutido) e o
                   modulo.json (o contrato de módulo do Graphé Desktop)
 plugin/           o crate tauri-plugin-anonimizacao (comandos `plugin:anonimizacao|…`): sidecars (ferramentas.rs), PDF de
                   saída (pdf.rs), motor e atualização dele (motor.rs), minutas da reidentificação: .txt e .docx
-                  (reid.rs), comandos (lib.rs), permissões (permissions/default.toml: os conjuntos default e api)
+                  (reid.rs), o Assinar (assinatura.rs: o certificado, a chave e a Ação Rápida; biometria.rs: Touch ID e
+                  Windows Hello), comandos (lib.rs), permissões (permissions/default.toml: os conjuntos default e api)
 src-tauri/        o app avulso: o plugin com init(), a janela main em ../modulo, ícones, instalador e a atualização do
                   app (atualizar.rs)
 scripts/          extrair_motor.mjs, trava.mjs, regressao_motor.cjs, assinar_motor.mjs, publicar_motor.sh, sidecars.py,
                   montar.mjs (o `montar` do modulo.json), icone/gerar_icone.py
-testes/           gerar_pdfs.py (PDFs fictícios) e e2e.py
+testes/           gerar_pdfs.py (PDFs fictícios) e e2e.py; assinatura/ (a bateria do Assinar: rodar.sh)
 _segredo/         a chave privada do motor (fora do git)
 ```

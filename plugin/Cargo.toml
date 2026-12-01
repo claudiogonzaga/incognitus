@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-anonimizacao"
-version = "0.9.7"
+version = "0.10.0"
 description = "Incognitus como plugin do Tauri: anonimização de PDFs em lote com o motor do Graphé e reidentificação de minutas (o app Incognitus e o módulo do Graphé Desktop)"
 edition = "2021"
 publish = false
@@ -25,6 +25,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 getrandom = "0.2"
 # o cofre do mapa (AES-256-GCM); o ring já vem com o rustls do reqwest
 ring = "0.17"
+# Assinar: o .pfx (PKCS#12, também os antigos com RC2/3DES) e o zeramento da senha e da chave na memória
+p12-keystore = "0.4.1"
+zeroize = "1"
 # macros e rt-multi-thread só servem aos testes; ficam aqui porque o CI testa o plugin pelo Cargo.toml do app, e
 # dependência só de teste não vale em pacote fora do workspace
 tokio = { version = "1", features = ["time", "macros", "rt-multi-thread"] }
@@ -48,4 +51,12 @@ version = "3"
 # página e o lote para)
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject", "NSError"] }
+# Assinar: o Touch ID (opcional) antes de um lote
+block2 = "0.6"
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
+
+# Assinar: o Windows Hello (opcional) antes de um lote
+[target.'cfg(target_os = "windows")'.dependencies.windows]
+version = "0.61"
+features = ["Security_Credentials_UI", "Foundation"]
