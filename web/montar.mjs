@@ -30,6 +30,8 @@ fs.writeFileSync(path.join(saida, 'tauri-web.js'), fs.readFileSync(path.join(aqu
 copiar(path.join(aqui, 'web.css'), path.join(saida, 'web.css'));
 // só da web: os três níveis da anonimização e a revisão profunda pelo Qwen do servidor (o aplicativo não tem o Qwen)
 copiar(path.join(aqui, 'niveis.js'), path.join(saida, 'niveis.js'));
+// só da web: Diadorim, o agente que responde pelo acervo do gabinete (02/12/2026)
+copiar(path.join(aqui, 'diadorim.js'), path.join(saida, 'diadorim.js'));
 // as bibliotecas
 const v = path.join(saida, 'vendor');
 copiar(path.join(nm, 'pdfjs-dist/build/pdf.min.mjs'), path.join(v, 'pdfjs/pdf.min.mjs'));

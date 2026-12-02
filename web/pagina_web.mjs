@@ -29,5 +29,43 @@ export default [
  [
   "<script src=\"minuta_modelo.js\"></script>\n",
   "<script src=\"minuta_modelo.js\"></script>\n<script src=\"niveis.js\"></script>\n"
+ ],
+ // Diadorim (02/12/2026, diadorim.js): o botão no alto, a aba e o script
+ [
+  "    <button id=\"bt_assinar\" ",
+  "    <button id=\"bt_diadorim\" class=\"ghost pequeno com-icone\" title=\"Diadorim: pergunte ao acervo do gabinete (modelos, peças, normas) e veja de onde veio cada resposta\"><svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v10h2v1.9L8.4 16H20V6zm3 3h10v2H7zm0 3h7v2H7z\"/></svg>Diadorim</button>\n    <button id=\"bt_assinar\" "
+ ],
+ [
+  "<main id=\"aba_assinar\" hidden>\n",
+  "<main id=\"aba_diadorim\" hidden>\n" +
+  "  <section id=\"dd_secao\">\n" +
+  "    <div class=\"linha topo\">\n" +
+  "      <h2>Diadorim</h2>\n" +
+  "      <span class=\"suave\">pergunte ao acervo do gabinete</span>\n" +
+  "      <div class=\"topo-direita\"><button type=\"button\" id=\"dd_bt_limpar\" class=\"ghost pequeno\">Nova conversa</button><button type=\"button\" id=\"dd_bt_voltar\" class=\"ghost pequeno\">← Mesa de trabalho</button></div>\n" +
+  "    </div>\n" +
+  "    <div class=\"dd-grade\">\n" +
+  "      <aside class=\"dd-acervo\">\n" +
+  "        <div class=\"linha\"><h3>Acervo</h3><span id=\"dd_resumo\" class=\"suave\"></span></div>\n" +
+  "        <ul id=\"dd_docs\" class=\"dd-docs\"></ul>\n" +
+  "        <div class=\"linha\"><button type=\"button\" id=\"dd_bt_docs\" class=\"ghost pequeno\">+ Documentos</button><button type=\"button\" id=\"dd_bt_apagar\" class=\"ghost pequeno\" hidden>Apagar o acervo</button></div>\n" +
+  "        <input type=\"file\" id=\"dd_arquivos\" multiple accept=\".docx,.pdf,.txt,.md\" hidden>\n" +
+  "        <p class=\"dica\">Modelos, peças, normas e orientações (.docx, .pdf com texto, .txt). Também dá para arrastar os arquivos para cá. Cada um é <b>anonimizado neste navegador</b> antes de entrar; o acervo guarda só o texto anonimizado, e o original não fica.</p>\n" +
+  "        <p class=\"dica\">À IA vão a sua pergunta, também anonimizada, e os trechos mais parecidos com ela. O Qwen do servidor não usa chave; nas IAs da nuvem, a chave é a sua.</p>\n" +
+  "      </aside>\n" +
+  "      <div class=\"dd-conversa-col\">\n" +
+  "        <div id=\"dd_conversa\" class=\"dd-conversa\" aria-live=\"polite\"></div>\n" +
+  "        <form id=\"dd_form\" class=\"dd-form\">\n" +
+  "          <textarea id=\"dd_pergunta\" rows=\"3\" placeholder=\"Pergunte ao Diadorim (Enter envia; Shift+Enter quebra a linha)\"></textarea>\n" +
+  "          <div class=\"linha\"><label class=\"dd-ia-l\">IA <select id=\"dd_ia\"></select></label><span id=\"dd_gira\" class=\"mpa-gira\" hidden></span><span id=\"dd_msg\" class=\"suave\" aria-live=\"polite\"></span><span class=\"cresce\"></span><button type=\"submit\" id=\"dd_bt_perguntar\">Perguntar</button></div>\n" +
+  "        </form>\n" +
+  "      </div>\n" +
+  "    </div>\n" +
+  "  </section>\n" +
+  "</main>\n\n<main id=\"aba_assinar\" hidden>\n"
+ ],
+ [
+  "<script src=\"niveis.js\"></script>\n",
+  "<script src=\"niveis.js\"></script>\n<script src=\"diadorim.js\"></script>\n"
  ]
 ];

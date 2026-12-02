@@ -201,6 +201,16 @@ e cola os pedaços.
   atrás do login do Google só para convidados (`functions/incognitus/webapp/_middleware.js`; o ID do cliente web, os
   convidados e a chave do cookie são variáveis do projeto no Cloudflare, fora do git) e com uma política de conteúdo que só
   deixa a página falar com o próprio site, as IAs e o Hugging Face. Não é divulgado no portal.
+- **Diadorim** (02/12/2026, só na web, `web/diadorim.js`): o agente que responde pelo acervo do gabinete. Quem usa põe
+  os documentos (modelos, peças, normas, orientações: .docx, .pdf com texto, .txt, .md); cada um é anonimizado no
+  navegador como na Mesa, no nível rigoroso (o motor e o modelo de linguagem do navegador; o nome do arquivo também),
+  cortado em trechos de cerca de 1.100 caracteres e transformado em vetores pelo BERT de frases da busca de modelos.
+  O acervo guarda só o texto anonimizado, num banco à parte do navegador (`incognitus-diadorim`); o original e o mapa
+  não ficam. A pergunta também é anonimizada; os trechos mais parecidos (8 no Qwen do servidor, 14 nas IAs da nuvem) vão
+  à IA escolhida com as últimas falas, pelo porteiro; a resposta cita os trechos com [n], e cada [n] abre o trecho.
+  "Apagar tudo deste navegador" apaga também o acervo. Junto veio uma correção da web: os modelos do Hugging Face são
+  lidos inteiros antes de ir ao Cache Storage (gravar a resposta em fluxo falhava com "Cache.put() encountered a network
+  error", e o BERT da busca e o modelo da leitura rigorosa não baixavam).
 - **Sobre** (19/11/2026): o botão ao lado das Configurações explica, pelos conceitos da LGPD (arts. 5º, III e XI, 12 e
   13, § 4º), o que é anonimização e pseudonimização, o que o Incognitus faz (pseudonimização, com o mapa guardado à
   parte) e os limites dele.

@@ -464,7 +464,11 @@ async function baixarModelo(m) {
     if (await c.match(u)) continue;
     const r = await fetch(u);
     if (!r.ok) throw 'o download de ' + a[0] + ' respondeu ' + r.status;
-    await c.put(u, r);
+    // lido inteiro antes de gravar (02/12/2026): gravar a resposta em fluxo, vinda do CDN do Hugging Face depois do
+    // redirecionamento, falhava com "Cache.put() encountered a network error"
+    const corpo = await r.arrayBuffer();
+    if (a[2] && Math.abs(corpo.byteLength - a[2]) > 1024) throw 'o download de ' + a[0] + ' veio incompleto (' + corpo.byteLength + ' de ' + a[2] + ' bytes)';
+    await c.put(u, new Response(corpo, { headers: { 'content-type': r.headers.get('content-type') || 'application/octet-stream' } }));
   }
   return estadoModelo(m);
 }
