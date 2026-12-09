@@ -444,10 +444,11 @@ function desenharJanela() {
     h += '<label class="sinc-chk"><input type="checkbox" data-sinc-ajuste="novasSozinho"' + (est.ajustes.novasSozinho ? ' checked' : '') + '> Pôr na planilha, sozinho, os casos novos (uma linha em cima, A MINUTAR)</label>';
     h += '<div class="linha"><button type="button" data-sinc="agora">Sincronizar agora</button><button type="button" class="ghost" data-sinc="desligar">Desligar</button></div>';
   }
-  h += '<p class="sinc-msg" aria-live="polite"></p>';
+  h += '<p class="sinc-msg' + (est.avisoErro ? ' erro' : '') + '" aria-live="polite">' + esc(est.aviso || '') + '</p>';
   c.innerHTML = h;
 }
-function msgJanela(t, erroSim) { const p = dlg && dlg.querySelector('.sinc-msg'); if (p) { p.textContent = t || ''; p.classList.toggle('erro', !!erroSim); } }
+// o aviso da última ação fica guardado: a janela se redesenha no fim da ação e não pode apagá-lo
+function msgJanela(t, erroSim) { est.aviso = t || ''; est.avisoErro = !!erroSim; const p = dlg && dlg.querySelector('.sinc-msg'); if (p) { p.textContent = est.aviso; p.classList.toggle('erro', est.avisoErro); } }
 
 async function ligarA(alvo) {
   if (!alvo) return;
@@ -466,10 +467,19 @@ async function ligarA(alvo) {
     }
     if (!lig.abas.length) throw erro('erro', 'Nenhuma aba desta planilha tem a estrutura do Incognitus (colunas PJE/SIMP, STATUS e ID_ATO).');
   } catch (e) { est.lig = antes; throw e; }
-  if (!antes || antes.arquivo !== lig.arquivo) { est.espelho = {}; est.conflitos = []; }
+  if (!antes || antes.arquivo !== lig.arquivo) { soltarDaPlanilha(lig.arquivo); est.espelho = {}; est.conflitos = []; }
   est.relatorio = {}; est.versao = null;
   salvar();
   await ciclo(true);
+}
+
+/** Tira da mesa o que veio de outra planilha (ou de todas, sem `fica`): o caso só de lá sai; o que tem autos aqui fica, sem a ligação. */
+function soltarDaPlanilha(fica) {
+  for (const r of Object.values(M().casos())) {
+    if (!r.planilha || r.planilha.arquivo === fica) continue;
+    if (!temAutos(r)) M().remover(r.id); else delete r.planilha;
+  }
+  M().gravar();
 }
 
 async function acao(qual, el) {
@@ -483,7 +493,13 @@ async function acao(qual, el) {
       catch (e) {
         if (e.tipo !== 'sem-acesso') throw e;
         msgJanela('Confirme a planilha no seletor do Google (é ele que dá ao Incognitus o acesso a ela).');
-        await ligarA(await escolherNoDrive(id));
+        const alvo = await escolherNoDrive(id);
+        if (!alvo) return msgJanela('Nada foi ligado: o seletor foi fechado sem escolher a planilha.');
+        // o acesso dado no seletor leva alguns segundos para valer na API
+        for (let k = 0; ; k++) {
+          try { await ligarA(alvo); break; }
+          catch (e2) { if (e2.tipo !== 'sem-acesso' || k >= 4) throw e2; await new Promise((r) => setTimeout(r, 2500)); }
+        }
       }
     } else if (qual === 'drive') {
       const alvo = await escolherNoDrive(est.lig && est.lig.arquivo);
@@ -498,10 +514,7 @@ async function acao(qual, el) {
       await ciclo(true);
     } else if (qual === 'desligar') {
       if (!confirm('Desligar a planilha? Ela fica como está; deste navegador saem o espelho e os casos que só existem na planilha.')) return;
-      for (const r of Object.values(M().casos())) {
-        if (!r.planilha) continue;
-        if (!temAutos(r)) M().remover(r.id); else delete r.planilha;
-      }
+      soltarDaPlanilha(null);
       Object.assign(est, { lig: null, espelho: {}, conflitos: [], relatorio: {}, semLinha: [] });
       M().gravar(); salvar(); situ('desligado'); M().desenhar();
     } else if (qual === 'criar-id') {
@@ -518,7 +531,7 @@ async function acao(qual, el) {
       const n = await porNaPlanilha(lista);
       msgJanela(n + ' linha(s) nova(s) na planilha.'); await ciclo(true);
     }
-  } catch (e) { msgJanela((e && e.message) || String(e), true); }
+  } catch (e) { msgJanela((e && e.message) || String(e), true); console.warn('[planilha]', e); }
   if (dlg.open) desenharJanela();
   desenharSelo();
 }
