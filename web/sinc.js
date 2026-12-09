@@ -336,7 +336,12 @@ async function escolherNoDrive(idSugerido) {
   if (!G.valido()) await G.entrar();
   await carregarPicker();
   const P = window.google.picker;
-  return new Promise((ok) => {
+  // o seletor do Google abre por baixo de um <dialog> modal: a janela "Planilha" sai da frente e volta depois
+  const reabrir = !!(dlg && dlg.open);
+  if (reabrir) dlg.close();
+  const volta = (x) => { if (reabrir && dlg && !dlg.open) dlg.showModal(); return x; };
+  return new Promise((ok0) => {
+    const ok = (x) => ok0(volta(x));
     const vista = new P.DocsView(P.ViewId.SPREADSHEETS).setMode(P.DocsViewMode.LIST);
     if (idSugerido && typeof vista.setFileIds === 'function') vista.setFileIds(idSugerido);
     const seletor = new P.PickerBuilder().addView(vista).setOAuthToken(G.token()).setDeveloperKey(info.chavePicker)
