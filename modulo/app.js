@@ -218,7 +218,8 @@ function statusDoCaso(mapa) {
   if (m && m.etapa === 'erro') return { txt: '🧠 deu erro', cls: 'erro', grupo: 'erro' };
   return { txt: 'anonimizado', cls: 'pronto', grupo: 'anon' };
 }
-const FILTROS = [['todos', 'Todos'], ['fila', '⏳ Na fila'], ['anon', '🔒 Anonimizados'], ['minuta', '🧠 Com minuta'], ['erro', '⚠ Com erro'], ['lapide', '✕ Tirados e concluídos']];
+const FILTROS = [['todos', 'Todos'], ['fila', '⏳ Na fila'], ['anon', '🔒 Anonimizados'], ['minuta', '🧠 Com minuta'], ['erro', '⚠ Com erro'], ['lapide', '✕ Tirados e concluídos'],
+  ['planilha', '☁ Só na planilha']];
 function grupoDo(i) {
   if (i.lapide) return 'lapide';
   if (i.etapa === 'erro') return 'erro';
@@ -226,8 +227,10 @@ function grupoDo(i) {
   return 'fila';
 }
 function desenharFiltros() {
-  const n = { todos: estado.fila.length };
+  const soPl = casosSoNaPlanilha().length;
+  const n = { todos: estado.fila.length + soPl };
   for (const i of estado.fila) { const g = grupoDo(i); n[g] = (n[g] || 0) + 1; }
+  if (soPl) n.planilha = soPl;
   if (!n[estado.filtro]) estado.filtro = 'todos';
   const usados = FILTROS.filter(([k]) => k !== 'todos' && n[k]);
   $('filtros').hidden = usados.length < 2;
@@ -267,9 +270,12 @@ function porCampo(rec, k, v, quem) {
   if (!rec || JSON.stringify(campo(rec, k)) === JSON.stringify(v)) return false;
   rec.campos[k] = { v, t: new Date().toISOString(), por: quem || quemSou() };
   gravarMesa();
+  // 09/12/2026: a planilha sincronizada (só na web, sinc.js) — o que não veio dela vai para ela
+  if (quem !== 'planilha' && window.SkiaSinc) window.SkiaSinc.mudou();
   return true;
 }
-const recDoMapa = (mapa) => mesa.casos[mesa.porMapa[mapa]] || null;
+// "rec:<id>": o caso que só existe na planilha (sem autos neste computador) — a mesma chave serve à mesa e ao painel
+const recDoMapa = (mapa) => (typeof mapa === 'string' && mapa.startsWith('rec:') ? mesa.casos[mapa.slice(4)] : mesa.casos[mesa.porMapa[mapa]]) || null;
 const numeroDoCaso = (c) => { const m = c && String(c.rotulo || '').match(/\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}/); return m ? m[0] : ''; };
 /** O registro do caso de um item pronto (criado na primeira vez), com o documento anotado em `local`. */
 function garantirRec(i) {
@@ -281,6 +287,17 @@ function garantirRec(i) {
     mesa.porMapa[mapa] = rec.id; rec.local.mapa = mapa; rec.local.docs = [];
   }
   delete i.mapaGuardado;
+  if (!rec) {
+    // 09/12/2026: o caso já está na mesa vindo da planilha (sem autos aqui) e é o mesmo número → os autos entram nele
+    const n = numeroDoCaso(i.caso);
+    const daPlanilha = n && Object.values(mesa.casos).filter((c) => c.planilha && !(c.local && c.local.mapa && mesa.porMapa[c.local.mapa]) && campo(c, 'pje') === n && !STATUS_INATIVOS.includes(campo(c, 'status')))
+      .sort((a, b) => String(b.planilha.idAto).localeCompare(String(a.planilha.idAto)))[0];
+    if (daPlanilha) {
+      rec = daPlanilha;
+      rec.local = { mapa, docs: [] }; mesa.porMapa[mapa] = rec.id;
+      if (estado.selMapa === 'rec:' + rec.id) estado.selMapa = mapa;
+    }
+  }
   if (!rec) {
     rec = { id: novoId(), criado: new Date().toISOString(), campos: {}, local: { mapa, docs: [] } };
     mesa.casos[rec.id] = rec; mesa.porMapa[mapa] = rec.id;
@@ -384,6 +401,26 @@ function anotarMinutaNaMesa(mapa, m, c) {
   }
   if (m.real) { rec.local.minutaReal = m.real; gravarMesa(); }
 }
+/** O que a sincronização com a planilha (web/sinc.js) usa da mesa. */
+window.SkiaMesa = {
+  casos: () => mesa.casos, campo, porCampo, quemSou, STATUS: STATUS_GRAPHE,
+  gravar: () => gravarMesa(),
+  desenhar: () => desenhar(),
+  /** um caso que só existe na planilha: entra na mesa sem autos */
+  criar(campos, planilha) {
+    const rec = { id: novoId(), criado: new Date().toISOString(), campos: {}, local: { mapa: null, docs: [] }, planilha };
+    const t = new Date().toISOString();
+    for (const [k, v] of Object.entries(campos || {})) rec.campos[k] = { v, t, por: 'planilha' };
+    mesa.casos[rec.id] = rec; gravarMesa();
+    return rec;
+  },
+  remover(id) { if (estado.selMapa === 'rec:' + id) estado.selMapa = null; delete mesa.casos[id]; gravarMesa(); },
+};
+/** Os casos que só existem na planilha (sem autos neste computador), ativos. */
+function casosSoNaPlanilha() {
+  return Object.values(mesa.casos).filter((c) => c && c.planilha && c.campos && !(c.local && c.local.mapa && mesa.porMapa[c.local.mapa]) &&
+    !STATUS_INATIVOS.includes(campo(c, 'status')) && !c.planilha.perdida);
+}
 const dataBrCurta = (iso) => { const p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] : ''; };
 /** A cor do prazo, como na planilha: vencido ou até amanhã, vermelho; 2–3 dias, laranja; 4–7, amarelo. */
 function classePrazo(iso) {
@@ -420,7 +457,8 @@ function desenhar() {
   acompanharMesa();
   desenharFiltros();
   const visiveis = estado.fila.filter((i) => estado.filtro === 'todos' || grupoDo(i) === estado.filtro);
-  f.innerHTML = (visiveis.length ? CAB_MESA : '') + visiveis.map((i) => {
+  const soPl = ['todos', 'planilha'].includes(estado.filtro) ? casosSoNaPlanilha() : [];
+  f.innerHTML = (visiveis.length || soPl.length ? CAB_MESA : '') + visiveis.map((i) => {
     if (i.lapide) return '<div class="ml item lapide"><span class="nome">' + esc(i.nome) + '</span><span class="tag ' + i.lapide + '">' + LAPIDES[i.lapide] +
       '</span><button class="ghost mini" data-desfazer="' + i.id + '">↩ Desfazer</button></div>';
     const trab = ['extraindo', 'ocr', 'anonimizando', 'rigoroso', 'gravando'].includes(i.etapa);
@@ -485,8 +523,8 @@ function desenhar() {
       '<span>' + linkBt('data-ver="' + esc(i.saida.pdf) + '" data-rotulo="anonimizado"', 'PDF', 'Abrir o PDF anonimizado dos autos') + '</span>' +
       '<span>' + linkBt('data-revelar="' + esc(i.saida.pdf) + '"', 'abrir', 'Mostrar a pasta do caso') + '</span>' +
       '<span>' + celulaRetorno(mapa, rec) + '</span>' + fechar + '</div>' + faixa;
-  }).join('');
-  $('vazio').hidden = estado.fila.length > 0;
+  }).join('') + soPl.map(linhaDaPlanilha).join('');
+  $('vazio').hidden = estado.fila.length > 0 || soPl.length > 0;
   const vivos = estado.fila.filter((i) => !i.lapide), lapides = estado.fila.length - vivos.length;
   const prontos = vivos.filter((i) => i.etapa === 'pronto').length, erros = vivos.filter((i) => i.etapa === 'erro').length;
   const pendentes = vivos.filter((i) => i.etapa === 'fila' || i.etapa === 'refazer').length;
@@ -499,6 +537,22 @@ function desenhar() {
   if (todos) { todos.checked = caixas.length > 0 && caixas.every((x) => x.checked); todos.indeterminate = !todos.checked && caixas.some((x) => x.checked); }
   desenharAcoes();
   desenharPainel();
+}
+
+/** A linha da mesa de um caso que só existe na planilha: os campos e os links de lá; "＋ autos" para anonimizar aqui. */
+const linkFora = (url, txt, titulo) => /^https:\/\//.test(String(url || '')) ? '<a class="lk" href="' + esc(url) + '" target="_blank" rel="noopener" title="' + esc(titulo) + '">' + txt + '</a>' : TRACO;
+function linhaDaPlanilha(rec) {
+  const chave = 'rec:' + rec.id, s = campo(rec, 'status') || 'A MINUTAR', prazo = campo(rec, 'prazo'), t = campo(rec, 'template');
+  return '<div class="ml item so-planilha' + (estado.selMapa === chave ? ' sel' : '') + '" data-rec-caso="' + esc(chave) + '"><span></span>' +
+    '<span class="c-pje" title="Só na planilha (' + esc(rec.planilha.aba) + '): sem autos neste computador"><span class="num">' + esc(campo(rec, 'pje') || '—') + '</span></span>' +
+    '<span><span class="st ' + corStatus(s) + '">' + esc(s) + '</span></span>' +
+    '<span class="corta" title="' + esc(campo(rec, 'autor')) + '">' + (esc(campo(rec, 'autor')) || TRACO) + '</span>' +
+    '<span class="' + classePrazo(prazo) + '">' + (dataBrCurta(prazo) || TRACO) + '</span>' +
+    '<span>' + linkFora(campo(rec, 'linkMinuta'), 'abrir', 'Abrir a minuta (Google Docs)') + '</span>' +
+    '<span class="corta">' + (t && t.nome ? esc(t.nome) : TRACO) + '</span>' +
+    '<span>' + linkFora(campo(rec, 'linkPdf'), 'Drive', 'Os autos no Drive (do Graphé)') + '</span>' +
+    '<span>' + linkFora(campo(rec, 'linkPasta'), 'abrir', 'A pasta do caso no Drive') + '</span>' +
+    '<span><button type="button" class="lk" data-mais-autos="1" title="Anonimizar aqui os autos deste caso: escolha o PDF; o caso é achado pelo número">＋ autos</button></span><span></span></div>';
 }
 
 // ── a barra de ações (18/11/2026, pedido do usuário: "você seleciona a linha ou as linhas e aplica uma função nelas":
@@ -595,6 +649,7 @@ function casosDaMesa() {
     const rec = recDoMapa(mapa);
     if (rec) out.push({ i, mapa, rec });
   }
+  for (const rec of casosSoNaPlanilha()) out.push({ i: null, mapa: 'rec:' + rec.id, rec });
   const peso = (x) => (STATUS_INATIVOS.includes(campo(x.rec, 'status')) ? 2 : /PARA PROMOTOR CORRIGIR/.test(campo(x.rec, 'status')) ? 0 : 1);
   return out.sort((a, b) => peso(a) - peso(b));
 }
@@ -610,8 +665,9 @@ function desenharPainel() {
   if (!casos.some((x) => x.mapa === estado.selMapa)) estado.selMapa = casos.length ? casos[0].mapa : null;
   const cartao = (x) => {
     const { i, mapa, rec } = x, s = campo(rec, 'status') || 'A MINUTAR', sel = mapa === estado.selMapa;
-    const numero = campo(rec, 'pje') || numeroDoCaso(i.caso), bd = campo(rec, 'badges') || [], prazo = campo(rec, 'prazo'), urg = campo(rec, 'urgencia');
-    const topo = '<div class="l1"><span class="aba">JUDICIAL</span>' + (numero ? '<span class="num anon">' + esc(numero) + '</span>' : '<span class="arq">' + esc(i.nome) + '</span>') +
+    const numero = campo(rec, 'pje') || (i ? numeroDoCaso(i.caso) : ''), bd = campo(rec, 'badges') || [], prazo = campo(rec, 'prazo'), urg = campo(rec, 'urgencia');
+    const aba = (rec.planilha && rec.planilha.aba) || 'JUDICIAL';
+    const topo = '<div class="l1"><span class="aba">' + esc(aba) + '</span>' + (numero ? '<span class="num' + (i ? ' anon' : '') + '">' + esc(numero) + '</span>' : '<span class="arq">' + esc(i ? i.nome : '—') + '</span>') +
       (urg ? '<span class="urg">' + esc(urg) + '</span>' : '') + '</div>';
     if (!sel) {
       return '<div class="pc" data-pnl-sel="' + esc(mapa) + '">' + topo + '<div class="l3"><span class="st ' + corStatus(s) + '">' + esc(s) + '</span>' +
@@ -626,16 +682,21 @@ function desenharPainel() {
       '<div class="par">' + txt('autor', 'Autor da minuta', 'quem redigiu') +
         '<label class="cp"><span>Prazo</span><input type="date" data-campo="prazo" value="' + esc(prazo) + '"></label></div>' +
       txt('urgencia', 'Urgência', 'ex.: RÉU PRESO') +
-      '<label class="cp"><span>Status</span><select data-campo="status">' + STATUS_GRAPHE.map((o, k) => '<option value="' + k + '"' + (o === s ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
-      '<div class="acoes">' + (temMinuta ? '<button type="button" class="ac min" data-minuta="' + esc(mapa) + '">📝 Minuta</button>'
+      // o status pelo TEXTO (09/12/2026): o que veio da planilha e não está na lista ("… | PCA") aparece como está e não é reescrito
+      '<label class="cp"><span>Status</span><select data-campo="status">' + (STATUS_GRAPHE.includes(s) ? [] : [s]).concat(STATUS_GRAPHE)
+        .map((o) => '<option value="' + esc(o) + '"' + (o === s ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
+      (!i ? '<div class="acoes">' + (campo(rec, 'linkMinuta') ? '<a class="ac min" href="' + esc(campo(rec, 'linkMinuta')) + '" target="_blank" rel="noopener">📝 Minuta</a>' : '') +
+          (campo(rec, 'linkPdf') ? '<a class="ac pdf" href="' + esc(campo(rec, 'linkPdf')) + '" target="_blank" rel="noopener">📄 Autos no Drive</a>' : '') +
+          '<button type="button" class="ac pas" data-mais-autos="1">＋ Anonimizar os autos aqui</button></div>'
+      : '<div class="acoes">' + (temMinuta ? '<button type="button" class="ac min" data-minuta="' + esc(mapa) + '">📝 Minuta</button>'
           : '<button type="button" class="ac min" data-mpa="' + esc(mapa) + '"' + (m && !['pronto', 'erro'].includes(m.etapa) ? ' disabled' : '') + '>🧠 Gerar minuta</button>') +
         '<button type="button" class="ac pdf" data-ver="' + esc(i.saida.pdf) + '" data-rotulo="anonimizado">📄 PDF dos autos</button>' +
         '<button type="button" class="ac pas" data-revelar="' + esc(i.saida.pdf) + '">📁 Pasta do caso</button>' +
-        (t && t.alvo ? '<button type="button" class="ac tpl" data-template="' + esc(t.alvo) + '" title="' + esc(t.nome) + '">🧬 Template</button>' : '') + '</div>' +
+        (t && t.alvo ? '<button type="button" class="ac tpl" data-template="' + esc(t.alvo) + '" title="' + esc(t.nome) + '">🧬 Template</button>' : '') + '</div>') +
       '<div class="acoes">' + BADGES.map(([tipo, nome]) => '<button type="button" class="bdg' + (bd.includes(nome) ? ' ' + tipo : '') + '" data-badge="' + esc(nome) + '">' + esc(nome) + '</button>').join('') + '</div>' +
       '<label class="cp"><span>Feedback à equipe</span><textarea data-campo="feedback" rows="2" placeholder="o que quem minutou precisa saber">' + esc(campo(rec, 'feedback')) + '</textarea></label>' +
       '<label class="cp"><span>Feedback para a IA</span><textarea data-campo="feedbackIa" rows="2" placeholder="o que a IA deve fazer diferente">' + esc(campo(rec, 'feedbackIa')) + '</textarea></label>' +
-      '<div class="cp"><span>Aprendizado da anonimização</span><div>' + ap + (ap === 1 ? ' lição' : ' lições') + ' · <button type="button" class="lk" data-aprender="' + esc(mapa) + '">ver e corrigir</button></div></div>' +
+      (i ? '<div class="cp"><span>Aprendizado da anonimização</span><div>' + ap + (ap === 1 ? ' lição' : ' lições') + ' · <button type="button" class="lk" data-aprender="' + esc(mapa) + '">ver e corrigir</button></div></div>' : '') +
       '<button type="button" class="larga ok" data-pnl-status="' + STATUS_GRAPHE.indexOf('CORRIGIDO PELO PROMOTOR (ENVIAR)') + '">Avaliar e marcar corrigido</button>' +
       '<button type="button" class="larga re" data-pnl-status="' + STATUS_GRAPHE.indexOf('🔧CORRIGIR/REFAZER') + '">Avaliar e mandar corrigir/refazer</button>' +
       '<button type="button" class="pular" data-pnl-pular="1">⏭️ Pular esse por enquanto</button>' +
@@ -648,7 +709,7 @@ function desenharPainel() {
 function mudarNoPainel(el) {
   const caso = el.closest('[data-pnl-caso]'), rec = caso && recDoMapa(caso.dataset.pnlCaso);
   if (!rec || !el.dataset.campo) return;
-  porCampo(rec, el.dataset.campo, el.dataset.campo === 'status' ? (STATUS_GRAPHE[+el.value] || 'A MINUTAR') : el.value.trim());
+  porCampo(rec, el.dataset.campo, el.dataset.campo === 'status' ? (el.value || 'A MINUTAR') : el.value.trim());
   desenhar();
 }
 function cliqueNoPainel(ev) {
@@ -2553,6 +2614,7 @@ async function minutaNoGoogleDocs(mapa, caminho) {
   m.gdoc = { id: r.id, link: r.link, texto: r.feito === 'aberto' ? m.gdoc.texto : texto };
   const rec = mesa.casos && Object.values(mesa.casos).find((c) => c.local && c.local.mapa === mapa);
   if (rec && rec.local.minutaGdoc !== r.id) { rec.local.minutaGdoc = r.id; gravarMesa(); }
+  if (rec && r.link) porCampo(rec, 'linkMinuta', r.link);
   dizer({ criado: 'A minuta está no seu Google Docs e abriu no navegador.', substituido: 'O documento do Google Docs ficou com o texto daqui e abriu no navegador.',
     aberto: 'O documento que já estava no Google Docs abriu no navegador (o texto de lá não foi mexido).' }[r.feito] || 'Aberto no Google Docs.');
   return r;
@@ -3116,6 +3178,9 @@ function ligar() {
     if (mi) abrirMinutaDoCaso(mi.dataset.minuta);
     const tp = ev.target.closest('[data-template]');
     if (tp) invoke('abrir_modelo', { alvo: tp.dataset.template }).catch((e) => avisar(String((e && e.message) || e)));
+    if (ev.target.closest('[data-mais-autos]')) { $('bt_pdfs').click(); return; }
+    const lp = ev.target.closest('[data-rec-caso]');
+    if (lp && !ev.target.closest('a, button')) { estado.ajustes.painelAberto = true; estado.selMapa = lp.dataset.recCaso; desenhar(); return; }
     const pn = ev.target.closest('[data-painel]');
     if (pn) { estado.ajustes.painelAberto = true; estado.selMapa = pn.dataset.painel; gravarAjustes().catch(() => {}); desenhar(); return; }
     // o clique na linha (fora dos botões) abre e fecha a faixa de detalhe, e escolhe o caso no painel
@@ -3386,6 +3451,7 @@ async function iniciar() {
   estado.e2e = await invoke('e2e_plano');
   if (!estado.e2e) aplicarPadroes();
   if (!estado.e2e) { await lerMesa(); desenhar(); }
+  if (!estado.e2e && window.SkiaSinc) window.SkiaSinc.iniciar().catch((e) => registrar('planilha: ' + ((e && e.message) || e)));
   // no teste, um sinal de vida a cada 30 s: mostra se os timers da janela continuam rodando (página suspensa ou não)
   if (estado.e2e) { const t0 = Date.now(); setInterval(() => registrar('vivo ' + Math.round((Date.now() - t0) / 1000) + ' s · ' + document.visibilityState), 30000); }
   if (estado.e2e) return testeDePontaAPonta(estado.e2e);

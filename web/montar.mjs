@@ -32,8 +32,14 @@ copiar(path.join(aqui, 'web.css'), path.join(saida, 'web.css'));
 copiar(path.join(aqui, 'niveis.js'), path.join(saida, 'niveis.js'));
 // só da web: Diadorim, o agente que responde pelo acervo do gabinete (02/12/2026)
 copiar(path.join(aqui, 'diadorim.js'), path.join(saida, 'diadorim.js'));
-// as bibliotecas
+// só da web: a Mesa sincronizada com uma planilha do Google (09/12/2026): as regras (sinc_nucleo.js) e o transporte (sinc.js)
+copiar(path.join(aqui, 'sinc_nucleo.js'), path.join(saida, 'sinc_nucleo.js'));
+copiar(path.join(aqui, 'sinc.js'), path.join(saida, 'sinc.js'));
+// as bibliotecas. MONTAR_SEM_VENDOR=1 (09/12/2026): só o código, sem as bibliotecas (que não mudaram) — para publicar uma
+// mudança do módulo ou da camada da web sem baixar o node_modules; a pasta vendor/ do portal fica como está.
+const semVendor = process.env.MONTAR_SEM_VENDOR === '1';
 const v = path.join(saida, 'vendor');
+if (!semVendor) {
 copiar(path.join(nm, 'pdfjs-dist/build/pdf.min.mjs'), path.join(v, 'pdfjs/pdf.min.mjs'));
 copiar(path.join(nm, 'pdfjs-dist/build/pdf.worker.min.mjs'), path.join(v, 'pdfjs/pdf.worker.min.mjs'));
 copiar(path.join(nm, 'pdfjs-dist/LICENSE'), path.join(v, 'pdfjs/LICENSE'));
@@ -52,13 +58,14 @@ copiar(path.join(raiz, 'plugin/recursos/fontes/LICENSE_DEJAVU'), path.join(v, 'f
 // Assinar na web: o node-forge abre o .pfx e faz a assinatura RSA na própria aba (carregado só ao configurar o certificado)
 copiar(path.join(nm, 'node-forge/dist/forge.min.js'), path.join(v, 'forge/forge.min.js'));
 copiar(path.join(nm, 'node-forge/LICENSE'), path.join(v, 'forge/LICENSE'));
+}
 
 // a página: a folha da web e, antes de tudo, as bibliotecas e a camada do navegador
 const pag = path.join(saida, 'index.html');
 let h = fs.readFileSync(pag, 'utf8');
 const antes = '<script src="vendor/quill/quill.js"></script>';
 if (!h.includes(antes)) throw new Error('index.html mudou: não achei ' + antes);
-h = h.replace(antes, ['vendor/jszip.min.js', 'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'vendor/tesseract/tesseract.min.js', 'tauri-web.js']
+h = h.replace(antes, ['vendor/jszip.min.js', 'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'vendor/tesseract/tesseract.min.js', 'tauri-web.js', 'sinc_nucleo.js', 'sinc.js']
   .map((s) => '<script src="' + s + '"></script>').join('\n') + '\n' + antes);
 h = h.replace('<link rel="stylesheet" href="estilo.css">', '<link rel="stylesheet" href="estilo.css">\n<link rel="stylesheet" href="web.css">');
 for (const [de, para] of paginaWeb) {

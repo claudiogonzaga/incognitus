@@ -1,0 +1,80 @@
+# A Mesa de trabalho sincronizada com uma planilha do Google (Incognitus web, 0.11.0 — 09/12/2026)
+
+Pedido do Promotor: "vc altera no incognitus, na sua conta do google, e ele altera na planilha -- e vice e versa";
+"só a pessoa dona daquela conta do google vê os dados". Só na versão web; no aplicativo e no Graphé Desktop os ganchos
+ficam inertes (sem `window.SkiaSinc`).
+
+## Como usar
+
+**Planilha** (no alto da Mesa) → cole o link da planilha → **Ligar** → aprove a janela do Google e confirme a planilha
+no seletor do Google. Daí em diante a mesa e a planilha andam juntas. Sem planilha: **Criar uma planilha nova** (aba
+CASOS com as colunas do contrato). O selo mostra o estado: em dia, enviando, reconectar (o acesso do Google dura cerca
+de 1 hora; renovar pede um clique), sem acesso, conflitos.
+
+## Arquivos
+
+| Arquivo | O que é |
+|---|---|
+| `web/sinc_nucleo.js` | as regras, sem rede: o contrato, os formatos, a junção de três pontas, o ID_ATO no formato do Graphé |
+| `web/sinc.js` | o transporte (API do Sheets e do Drive, direto do navegador), o ritmo, a gravação conferida e a janela "Planilha" |
+| `web/tauri-web.js` | o acesso do Google (`drive.file` + `openid email`, com a conta conferida), a guarda por conta cifrada (`IncognitusGoogle`) |
+| `modulo/app.js` | os ganchos: `porCampo` avisa a sincronização; `window.SkiaMesa`; as linhas "só na planilha"; o status pelo texto |
+| `testes/sinc/*.cjs` | `node testes/sinc/nucleo.test.cjs` e `node testes/sinc/transporte.test.cjs` (API de mentira, dados fictícios) |
+| portal: `functions/incognitus/webapp/_middleware.js` | CSP; `/google-cliente` devolve também o e-mail da sessão, a chave do seletor e a chave da guarda |
+
+## O contrato da planilha
+
+Cabeçalho na linha 1; colunas pelo NOME, sem os enfeites ("🤖 FEEDBACK_PARA_IA" vale FEEDBACK_PARA_IA). Aba compatível:
+PJE (ou SIMP, ou NUMERO) + STATUS + ID_ATO. Coluna fora do mapa nunca é tocada; o Incognitus não apaga nem ordena linha e
+não escreve na linha 1 (salvo criar a ID_ATO, a pedido). Abas ligadas: JUDICIAL e EXTRA, se existirem; senão, as que
+seguem o contrato.
+
+| Campo da mesa | Coluna | Sentido |
+|---|---|---|
+| pje | PJE / SIMP / NUMERO | só da planilha (vai ao criar a linha) |
+| status, requerido, autor, prazo, urgencia, proximoAto, feedback, feedbackIa, modeloIa | STATUS, REQUERIDO, AUTOR_MINUTA, ULTIMO_DIA_DO_PRAZO, URGENCIA_DO_ASSUNTO, PROXIMO_ATO, FEEDBACK, FEEDBACK_PARA_IA, MODELO_IA | os dois |
+| linkMinuta, template | LINK_MINUTA, TEMPLATE | para a planilha só em célula vazia |
+| dataMinuta, linkPdf, linkPasta, linkTranscricao, obs | DATA_DA_MINUTA, LINK_PDF, LINK_PASTA_DO_CASO, LINK_TRANSCRICAO, OBS | só da planilha |
+| badges, lapide, arquivado, aprendizado, local | — | só locais |
+
+Decisões do levantamento (09/12/2026, planilha real e cópia): os links são texto puro (URL), o prazo é número de série
+com formato `dd/MM/yyyy`, a validação do STATUS é lista sem rejeição (aceita sufixos como " | PCA"), e o FEEDBACK do
+Graphé é um texto composto (estrelas + badges do Graphé + recado). As badges do Incognitus (outras) ficam locais; o
+FEEDBACK sincroniza como texto inteiro.
+
+## A junção
+
+O espelho guarda o valor de cada célula na última sincronização. Por célula: só a mesa mudou → planilha; só a planilha
+→ mesa; as duas → vence a planilha e o valor da mesa vai para "Conflitos", com "Manter o meu". O espelho só anda para o
+que foi gravado e conferido.
+
+**A gravação conferida**: depois de gravar, relê a coluna ID_ATO. Se a planilha foi reordenada entre a leitura e a
+gravação (o Graphé ordena a cada 10 min), a célula que foi para a linha errada volta ao valor que tinha e a gravação vai
+para a linha certa (teste "reordenada no meio").
+
+**Linhas**: linha ativa da planilha que nenhum caso tem entra na mesa como "só na planilha" (sem autos aqui; "＋ autos"
+anonimiza e o caso é achado pelo número). Caso com autos e sem linha: liga pelo número, se houver linha nova com ele; se
+não, "Pôr na planilha" cria a linha em cima (linha 2), A MINUTAR, com ID_ATO novo. Linha apagada: o caso só da planilha
+sai da mesa; o que tem autos fica, marcado.
+
+## O diário (SINC_INCOGNITUS) e o Graphé
+
+Gravação pela API não dispara o onEdit. Cada célula gravada vira uma linha no diário (aba oculta SINC_INCOGNITUS, que o
+Graphé cria em ⚙️ Configurações → 🔗 Incognitus: preparar a planilha). A rodada de 10 min do Graphé
+(`_sincIncognitusProcessar_`, no começo do `manterAbasOrdenadas`) acha a linha pelo ID_ATO e chama o onEdit com o evento
+montado (`sincExterno`; `origemIa` quando foi a IA): carimbos, ciclos, retrabalho, caso que volta, ordenação. Sem a aba,
+o Incognitus grava as células e não anota nada.
+
+## Só o dono da conta vê
+
+O navegador fala direto com o Google, com o acesso da própria pessoa (nada de token compartilhado; nada passa pelo
+portal). O acesso do Google é conferido contra o e-mail da sessão do portal. A Mesa e o espelho ficam no IndexedDB
+separados por conta e cifrados (AES-256-GCM) com uma chave que o portal deriva do e-mail (HMAC do segredo do portal).
+Nada que veio da planilha (requerido, feedback, obs) entra em pedido à IA.
+
+## Configuração (já feita em 09/12/2026)
+
+- Google Cloud, projeto do cliente web do Incognitus: Sheets API, Drive API e Picker API ativadas; chave de API
+  "Incognitus web - seletor do Google (Picker)", restrita à Picker API e a `https://consciencia.eco.br/incognitus/webapp/*`.
+- Cloudflare Pages (projeto consciencia): `INCOGNITUS_WEB_PICKER_CHAVE`.
+- Publicar só o código da web, sem baixar o node_modules: `MONTAR_SEM_VENDOR=1 node web/montar.mjs <pasta>`.

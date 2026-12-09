@@ -620,10 +620,20 @@ async function iaEnviar({ corpo, cabecalhos, provedor }) {
 // (/incognitus/webapp/google-cliente); sem ele, o Google Docs não aparece. A minuta (com os nomes reais) só sobe no
 // clique, depois da confirmação, e vai direto do navegador para o Drive de quem usa.
 const ESCOPO_ARQUIVOS = 'https://www.googleapis.com/auth/drive.file';
-const google = { cliente: null, lido: false, acesso: null, vale: 0, email: '' };
+// 09/12/2026 (a planilha sincronizada): o e-mail entra no pedido ("openid email") só para conferir que o acesso é da
+// MESMA conta que entrou no portal — o Google não lê nem grava nada com ele.
+const ESCOPOS = ESCOPO_ARQUIVOS + ' openid email';
+const google = { cliente: null, lido: false, acesso: null, vale: 0, email: '', sessao: '', chavePicker: null, chaveConta: null };
 async function clienteGoogle() {
   if (!google.lido) {
-    try { const r = await fetch(BASE + 'google-cliente', { credentials: 'same-origin' }); if (r.ok) google.cliente = (await r.json()).cliente || null; } catch (e) { google.cliente = null; }
+    try {
+      const r = await fetch(BASE + 'google-cliente', { credentials: 'same-origin' });
+      if (r.ok) {
+        const j = await r.json();
+        google.cliente = j.cliente || null; google.sessao = String(j.email || '').toLowerCase();
+        google.chavePicker = j.chavePicker || null; google.chaveConta = j.chaveMesa || null;
+      }
+    } catch (e) { google.cliente = null; }
     google.lido = true;
   }
   return google.cliente;
@@ -641,13 +651,21 @@ async function googleEntrar() {
   if (!cliente) throw 'O Google Docs ainda não está disponível nesta página.';
   const oauth2 = await gis();
   const t = await new Promise((ok, falha) => {
-    const tc = oauth2.initTokenClient({ client_id: cliente, scope: ESCOPO_ARQUIVOS, callback: (r) => (r && r.access_token ? ok(r) : falha('O Google não deu a permissão.')),
+    const tc = oauth2.initTokenClient({ client_id: cliente, scope: ESCOPOS, hint: google.sessao && google.sessao !== 'local' ? google.sessao : undefined,
+      callback: (r) => (r && r.access_token ? ok(r) : falha('O Google não deu a permissão.')),
       error_callback: (e) => falha(e && e.type === 'popup_closed' ? 'A janela do Google foi fechada antes de dar a permissão.' : e && e.type === 'popup_failed_to_open' ? 'O navegador barrou a janela do Google: libere os pop-ups deste site e tente de novo.' : 'O login do Google falhou.') });
     tc.requestAccessToken({ prompt: '' });
   });
   if (!oauth2.hasGrantedAllScopes(t, ESCOPO_ARQUIVOS)) throw 'O Google não deu a permissão de criar documentos no Drive: marque a caixa dessa permissão.';
-  google.acesso = t.access_token; google.vale = Date.now() + (Math.max(60, +t.expires_in || 3600) - 60) * 1000;
-  return { email: '' };
+  // a conta do acesso tem de ser a que entrou no portal: só o dono da conta vê os dados dela
+  let email = '';
+  try { const r = await fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(t.access_token)); if (r.ok) email = String((await r.json()).email || '').toLowerCase(); } catch (e) { email = ''; }
+  if (google.sessao && google.sessao !== 'local' && email !== google.sessao) {
+    try { oauth2.revoke(t.access_token, () => {}); } catch (e) { /* nada */ }
+    throw 'O Google deu acesso a outra conta' + (email ? ' (' + email + ')' : '') + '. Escolha ' + google.sessao + ', a conta com que você entrou no Incognitus.';
+  }
+  google.acesso = t.access_token; google.vale = Date.now() + (Math.max(60, +t.expires_in || 3600) - 60) * 1000; google.email = email;
+  return { email };
 }
 const acessoVale = () => !!google.acesso && Date.now() < google.vale;
 async function googleDocsEnviar({ caminho, existente }) {
@@ -676,6 +694,69 @@ async function googleDocsEnviar({ caminho, existente }) {
   window.open(link, '_blank', 'noopener');
   return { id, link, feito: 'criado' };
 }
+
+// ── a guarda por conta (09/12/2026, a planilha sincronizada: "só a pessoa dona daquela conta do google vê os dados") ─
+// A Mesa de trabalho e o estado da sincronização (o espelho da planilha) ficam no IndexedDB deste navegador, separados
+// por conta e cifrados (AES-256-GCM) com uma chave que o portal deriva do e-mail da sessão (HMAC do segredo do portal):
+// outra conta que entre neste mesmo navegador não acha nem abre os dados da primeira. Sem a chave (página local, de
+// teste), a guarda é a de antes: sem separar nem cifrar.
+const CONTA_AD = new TextEncoder().encode('incognitus-conta-1');
+let contaP = null;
+function conta() {
+  if (!contaP) contaP = (async () => {
+    await clienteGoogle();
+    if (!google.chaveConta || !google.sessao) return { prefixo: '', chave: null, email: google.sessao || '' };
+    const h = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(google.sessao))).slice(0, 16);
+    const cru = Uint8Array.from(atob(google.chaveConta.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - google.chaveConta.length % 4) % 4)), (c) => c.charCodeAt(0));
+    const chave = await crypto.subtle.importKey('raw', cru.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    return { prefixo: 'conta:' + h + ':', chave, email: google.sessao };
+  })();
+  return contaP;
+}
+/** Lê `nome` da guarda da conta (o texto, decifrado), ou null. Ilegível (a chave mudou): guarda de lado e devolve null. */
+async function contaLer(nome) {
+  const c = await conta();
+  const v = await kvLer(c.prefixo + nome);
+  if (v == null || !c.chave) return v == null ? null : v;
+  try {
+    const e = typeof v === 'string' ? JSON.parse(v) : v;
+    const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(e.n), additionalData: CONTA_AD }, c.chave, deB64(e.d));
+    return new TextDecoder().decode(claro);
+  } catch (x) {
+    await kvGravar(c.prefixo + nome + '-ilegivel-' + Date.now(), v);
+    await kvApagar(c.prefixo + nome);
+    return null;
+  }
+}
+async function contaGravar(nome, texto) {
+  const c = await conta();
+  if (!c.chave) return kvGravar(c.prefixo + nome, texto);
+  const n = crypto.getRandomValues(new Uint8Array(12));
+  const d = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n, additionalData: CONTA_AD }, c.chave, new TextEncoder().encode(texto));
+  return kvGravar(c.prefixo + nome, JSON.stringify({ v: 1, n: b64(n), d: b64(d) }));
+}
+/** A Mesa da conta. Na primeira vez, a mesa antiga (de antes da guarda por conta) passa para a primeira conta que entrar. */
+async function mesaLer() {
+  const c = await conta();
+  let t = await contaLer('mesa');
+  if (t == null && c.prefixo && !(await kvLer('mesa-dona'))) {
+    const antiga = await kvLer('mesa');
+    if (antiga) { await contaGravar('mesa', antiga); await kvApagar('mesa'); t = antiga; }
+    await kvGravar('mesa-dona', c.prefixo);
+  }
+  return t || '';
+}
+
+/** O que a sincronização (sinc.js) usa do Google e da guarda. */
+window.IncognitusGoogle = {
+  entrar: googleEntrar,
+  valido: acessoVale,
+  token: () => (acessoVale() ? google.acesso : null),
+  cliente: clienteGoogle,
+  info: async () => { await clienteGoogle(); return { cliente: google.cliente, sessao: google.sessao, chavePicker: google.chavePicker, email: google.email }; },
+  ler: contaLer,
+  gravar: contaGravar,
+};
 
 // ── as janelas de diálogo (no lugar das do sistema) ──────────────────────────────────────────────────────────────
 function caixa(texto, op, comCancelar) {
@@ -942,8 +1023,8 @@ const comandos = {
   },
   ajustes_ler: async () => (await kvLer('ajustes')) || {},
   ajustes_gravar: async ({ ajustes }) => { await kvGravar('ajustes', ajustes); },
-  mesa_ler: async () => (await kvLer('mesa')) || '',
-  mesa_gravar: async ({ texto }) => { JSON.parse(texto); await kvGravar('mesa', texto); },
+  mesa_ler: mesaLer,
+  mesa_gravar: async ({ texto }) => { JSON.parse(texto); await contaGravar('mesa', texto); },
   indice_ler: async () => (await kvLer('indice')) || '',
   indice_gravar: async ({ texto }) => { await kvGravar('indice', texto); },
 

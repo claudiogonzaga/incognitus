@@ -1,4 +1,6 @@
-# Sincronização da Mesa de trabalho entre computadores (arquitetura; ainda não implementada)
+# Sincronização da Mesa de trabalho entre computadores
+
+> 09/12/2026: o caminho 2 (planilha do Google) está implementado na versão web — ver `docs/PLANILHA.md`.
 
 18/11/2026 — pedido do Promotor: o Incognitus dele e os da equipe precisam, no futuro, enxergar a mesma mesa
 ("mesmo que não seja tão perfeito quanto o Google Sheets"). A sincronização fica para depois; o formato dos dados já

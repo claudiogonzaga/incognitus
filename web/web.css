@@ -82,3 +82,21 @@ main#aba_diadorim { max-width:1300px; grid-template-columns:minmax(0, 1fr); padd
 #dd_msg { max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; }
 #dd_msg.msg-erro { white-space:normal; color:var(--danger); }
 #bt_diadorim.ligado { background:var(--m-head, #3b332b); color:var(--m-head-i, #f3ead9); }
+
+/* a planilha sincronizada (09/12/2026, sinc.js) */
+.sinc-selo.sinc-ok { color: #3f6b5a; border-color: #9fbfae; }
+.sinc-selo.sinc-alerta { color: #8a2b22; border-color: #d9a59c; }
+.sinc-dlg { width: min(640px, calc(100vw - 32px)); }
+.sinc-dlg h3 { font-size: 13px; margin: 14px 0 4px; }
+.sinc-dlg .linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.sinc-dlg .cresce { flex: 1; }
+.sinc-campo { display: grid; gap: 4px; margin: 10px 0; }
+.sinc-campo input { width: 100%; box-sizing: border-box; }
+.sinc-lista { margin: 4px 0; padding-left: 18px; max-height: 220px; overflow: auto; font-size: 12.5px; }
+.sinc-lista li { margin: 3px 0; }
+.sinc-chk { display: flex; gap: 6px; align-items: center; margin: 12px 0 4px; font-size: 12.5px; }
+.sinc-msg { min-height: 1.4em; font-size: 12.5px; }
+.sinc-msg.erro { color: #8a2b22; }
+.ml.so-planilha { opacity: .82; }
+.ml.so-planilha .num { font-style: italic; }
+.pc a.ac { text-decoration: none; display: inline-flex; align-items: center; }

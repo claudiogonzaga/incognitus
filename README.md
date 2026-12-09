@@ -81,7 +81,11 @@ status do Graphé: **PJE** (verde quando anonimizado) · **Status** · **Autor**
 Clicar na linha abre a faixa de detalhe, com os botões do caso. O **painel lateral** mostra os casos em sequência, com os
 campos editáveis (requerido, próximo ato, autor, prazo, urgência, status), as badges e os feedbacks. A mesa fica gravada em
 `mesa.json`, nos dados do app, num formato já pensado para sincronizar entre computadores (`docs/SINCRONIZACAO.md`; a
-sincronização ainda não existe). Nos Ajustes e nas Opções, as explicações ficam atrás de um **ⓘ**.
+sincronização entre computadores ainda não existe no aplicativo). Nos Ajustes e nas Opções, as explicações ficam atrás de um **ⓘ**.
+
+**Na web, a Mesa sincroniza com uma planilha do Google** (09/12/2026): botão **Planilha**, no alto da Mesa — cole o link
+de uma planilha com a estrutura do Incognitus (a do Graphé serve), e o que muda aqui muda lá, e vice-versa; só a sua
+conta do Google vê os dados. Detalhes em `docs/PLANILHA.md`.
 
 ### O card pronto
 
