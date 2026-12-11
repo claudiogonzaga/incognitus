@@ -26,7 +26,8 @@ modelos do Livro que a IA pedir — conferidos antes por um porteiro contra o ma
    arquivo também vai para a IA); o .txt, o mapa e a lista CONFIRA levam o mesmo nome.
    O original **nunca** é aberto para escrita: as ferramentas trabalham numa cópia temporária, e o Incognitus recusa
    gravar por cima dele.
-3. Opcional: **Gravar também o .txt** (o mesmo texto do Graphé: cabeçalho + `===== PÁGINA n =====`).
+3. Opcional: **Gravar também o .txt** (o mesmo texto do Graphé: cabeçalho + `===== PÁGINA n =====`), **compactado**
+   desde 11/12/2026 (ver "A compactação", abaixo).
 4. **Anonimizar**. Primeiro lê cada arquivo, um por vez (extraindo, OCR x/y); depois junta os do mesmo caso e anonimiza
    e grava caso a caso; a fila mostra cada etapa (lido, anonimizando, gravando, pronto, erro).
    No máximo 2 OCRs ao mesmo tempo, com prioridade baixa. A pasta temporária de cada PDF é apagada ao fim dele.
@@ -71,6 +72,22 @@ modelos do Livro que a IA pedir — conferidos antes por um porteiro contra o ma
   assinado eletronicamente por [omitido], Promotora de Justiça, …") e da assinatura ICP-Brasil (o CPF junto). Ficam a
   data, a hora, o número do documento e o "Num. … - Pág.", que a IA usa para citar o ID. No corpo dos autos vale a
   regra do Graphé: servidores, autoridades e advogados ficam em claro.
+- **A compactação** (pedido do Promotor, 11/12/2026; `modulo/compactar.js`). O texto que o pdftotext devolve é
+  diagramação: nos autos medidos, 60 a 68% dele eram espaços de recuo, e a página com marca-d'água na diagonal tinha
+  62 mil espaços e 400 linhas só com 1 a 3 dígitos. A IA que lê o arquivo anexado gastava a leitura nisso e parava
+  antes do fim, sem avisar. Agora, depois do motor, do contexto e do porteiro:
+  - o **PDF** mantém a diagramação e perde só a **marca-d'água de dígitos** (a página com 12 ou mais linhas só de 1 a
+    3 dígitos, espalhadas em 6 ou mais colunas; a coluna de tabela e a lista numerada ficam). O card avisa as páginas;
+  - o **texto que o 🧠 manda à IA** e o **.txt** saem compactados: sem recuo, sem espaços nem linhas em branco
+    repetidos, sem caracteres invisíveis, sem a marca-d'água e sem o rodapé repetido do PJe e do SIMP ("Este documento
+    foi gerado pelo usuário…", "Número do documento…", a URL de consulta, "Este arquivo foi gerado através do
+    SIMP…"); "Nome........:" vira "Nome:". Nos dois autos medidos, o texto caiu 69% e 73%;
+  - **não saem**: o marcador `===== PÁGINA n =====`, o "Num. … - Pág.", os carimbos de assinatura com data e hora, os
+    tokens, os números, as quebras de linha e qualquer palavra do texto (os testes conferem que o compactado é o
+    original menos rodapé, marca, pontilhado e espaço);
+  - o cabeçalho ganha a linha **`COMPACTAÇÃO: …`**, com o que saiu, e o texto termina em
+    **`===== FIM DOS AUTOS — N páginas =====`**: quem lê (pessoa ou IA) confere que chegou ao fim do arquivo.
+  As funções são as mesmas do `graphe.js` do Graphé (motor 1.13.0); a suíte compara as duas.
 
 ### A Mesa de trabalho (18/11/2026)
 
@@ -375,7 +392,8 @@ versão instalada. As regras continuam com a atualização própria, assinada (v
 - **suíte** (`scripts/regressao_motor.cjs`): o `testes/anon/regressao.js` do Graphé (63 casos fictícios), **sem
   alteração**, rodando sobre o `motor.js` num contexto limpo, sem nada do Apps Script; depois os mesmos casos pela
   API do Incognitus — cada um com a **volta**: os autos anonimizados, reidentificados com o próprio mapa, não podem guardar
-  token nem sobra —, a paridade caso a caso com o `pipeline.js` e os testes dos carimbos na saída. Só aceita o motor
+  token nem sobra —, a paridade caso a caso com o `pipeline.js`, os testes dos carimbos na saída e os da compactação
+  (`modulo/compactar.js`; com o motor 1.13.0 em diante, a paridade dela com as funções do Graphé). Só aceita o motor
   com **"0 falhas"** em tudo (94 casos em 09/11/2026).
 
 ```bash
@@ -445,6 +463,7 @@ python3 scripts/sidecars.py mac                              # uma vez (fica em 
 npx tauri dev                                                # o app
 npx tauri build --target universal-apple-darwin --bundles dmg
 cargo test --manifest-path src-tauri/Cargo.toml -p incognitus -p tauri-plugin-anonimizacao   # PDF, assinatura, versões, .docx, e a janela falando com o plugin
+node testes/compactar/compactar.test.cjs                     # a compactação da saída (e a paridade com o graphe.js, se a pasta do Graphé estiver ao lado)
 python3 testes/e2e.py                                        # ponta a ponta (depois de: npx tauri build --debug --no-bundle)
 SKIA_E2E_SO=casos python3 testes/e2e.py                      # só a seção 7 (vários documentos do mesmo caso); =rigoroso, só a 6
 python3 scripts/icone/gerar_icone.py && npx tauri icon scripts/icone/icone.png   # o ícone (depois: rm -r src-tauri/icons/{android,ios})
@@ -541,7 +560,8 @@ A versão do `modulo.json`, a do `plugin/Cargo.toml` e a do app (`src-tauri/Carg
 
 ```
 motor/            motor.js (gerado), manifesto + assinatura, casos.json, chave_publica.txt; fonte/: ambiente.js e api.js
-modulo/           a janela (HTML/JS/CSS simples), assinatura.js e assinar_janela.js (o Assinar), worker.js (o motor no Web Worker), casos.js, motor/ (o embutido) e o
+modulo/           a janela (HTML/JS/CSS simples), assinatura.js e assinar_janela.js (o Assinar), worker.js (o motor no Web Worker), casos.js,
+                  compactar.js (a compactação da saída, depois do motor), motor/ (o embutido) e o
                   modulo.json (o contrato de módulo do Graphé Desktop)
 plugin/           o crate tauri-plugin-anonimizacao (comandos `plugin:anonimizacao|…`): sidecars (ferramentas.rs), PDF de
                   saída (pdf.rs), motor e atualização dele (motor.rs), minutas da reidentificação: .txt e .docx
@@ -551,6 +571,6 @@ src-tauri/        o app avulso: o plugin com init(), a janela main em ../modulo,
                   app (atualizar.rs)
 scripts/          extrair_motor.mjs, trava.mjs, regressao_motor.cjs, assinar_motor.mjs, publicar_motor.sh, sidecars.py,
                   montar.mjs (o `montar` do modulo.json), icone/gerar_icone.py
-testes/           gerar_pdfs.py (PDFs fictícios) e e2e.py; assinatura/ (a bateria do Assinar: rodar.sh)
+testes/           gerar_pdfs.py (PDFs fictícios) e e2e.py; assinatura/ (a bateria do Assinar: rodar.sh); compactar/ (a compactação)
 _segredo/         a chave privada do motor (fora do git)
 ```

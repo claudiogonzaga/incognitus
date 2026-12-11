@@ -196,4 +196,33 @@ if (temGraphe) {
   console.log('CASO: ' + (15 - caso.length) + ' ok, ' + caso.length + ' falhas, de 15');
   if (ruins.length || rig.length || caso.length) falhou = true;
 }
+// 7 ─ a compactação da saída (11/12/2026): o modulo/compactar.js, que o app aplica depois do motor (dados fictícios); e,
+// quando o motor já traz as funções do Graphé (1.13.0 em diante: SkiaMotor.compactar), a paridade entre as duas
+{
+  const C = require(path.join(SKIA, 'modulo/compactar.js')), M = motorLimpo().SkiaMotor;
+  const e = (n) => ' '.repeat(Math.max(0, n));
+  let marca = e(90) + 'ESTADO DE MATO GROSSO\n';
+  ['2', '88', '86', '47'].forEach((d, k) => [5, 47, 92, 134, 250, 438].forEach((col) => { marca += '\n\n' + e(col - k) + d + '\n'; }));
+  marca += e(11) + 'Quantidade: 2\n';
+  const rodape = 'DECISÃO\n\n\n' + e(20) + 'Defiro.\n' + e(4) + 'Assinado eletronicamente por: [omitido] - 05/11/2026 14:32:10' + e(20) + 'Num. 135791357 - Pág. 1\n' +
+    'https://pje.tjmt.jus.br:443/pje/Processo/ConsultaDocumento/listView.seam?x=26110514321012300000123456789\nNúmero do documento: 26110514321012300000123456789\n' +
+    'Este documento foi gerado pelo usuário [omitido] em 06/11/2026 09:12:33\nEste arquivo foi gerado através no SIMP - MPMT utilizando a integração MNI\n';
+  const form = e(8) + 'Nome........: «REU_01»' + e(30) + 'Idade.......: 34\n' + e(8) + '47' + e(13) + 'gramas\n';
+  const pags = ['===== PÁGINA 1 =====\n' + rodape, '===== PÁGINA 2 =====\n' + marca, '===== PÁGINA 3 =====\n' + form];
+  const txt = '═══ AUTOS ANONIMIZADOS — GRAPHE v0 ═══\n═══ FIM DO CABEÇALHO — INÍCIO DOS AUTOS ═══\n\n' + pags.join('\n\n') + '\n';
+  const est = C.estado(), ps = C.paginas(pags, est), x = C.txt(txt);
+  const comp = [
+    ['o rodapé repetido sai; o carimbo e o "Num. … - Pág." ficam', ps[0] === '===== PÁGINA 1 =====\nDECISÃO\n\nDefiro.\nAssinado eletronicamente por: [omitido] - 05/11/2026 14:32:10  Num. 135791357 - Pág. 1'],
+    ['a marca-d\'água de dígitos sai', ps[1] === '===== PÁGINA 2 =====\nESTADO DE MATO GROSSO\n\nQuantidade: 2' && est.marca.join() === '2'],
+    ['o pontilhado encolhe; o número e o token ficam', ps[2] === '===== PÁGINA 3 =====\nNome: «REU_01»  Idade: 34\n47  gramas'],
+    ['o PDF perde só a marca (a diagramação fica)', C.semMarcaDagua(pags[1]).n === 24 && /^ {90}ESTADO/m.test(C.semMarcaDagua(pags[1]).texto) && C.semMarcaDagua(pags[2]).texto === pags[2]],
+    ['o .txt: a linha do cabeçalho, a linha de fim, a conferência; de novo, nada muda', /\nCOMPACTAÇÃO: [^\n]+\n═══ FIM DO CABEÇALHO/.test(x.texto) && x.texto.endsWith('===== FIM DOS AUTOS — 3 páginas =====\n') &&
+      C.confere(txt, x.texto) === '' && !C.txt(x.texto).mudou],
+    ['paridade com o motor (as funções do Graphé)', !M.compactar || (JSON.stringify(M.compactar.paginas(pags, M.compactar.estado())) === JSON.stringify(ps) &&
+      JSON.stringify(M.compactar.txt(txt)) === JSON.stringify(x) && JSON.stringify(M.compactar.semMarcaDagua(pags[1])) === JSON.stringify(C.semMarcaDagua(pags[1])))],
+  ].filter((c) => !c[1]);
+  comp.forEach((c) => console.log('✗ compactação: ' + c[0]));
+  console.log('COMPACTO: ' + (6 - comp.length) + ' ok, ' + comp.length + ' falhas, de 6' + (M.compactar ? '' : '  (o motor ainda não traz a compactação: paridade não conferida)'));
+  if (comp.length) falhou = true;
+}
 process.exitCode = falhou ? 1 : 0;
