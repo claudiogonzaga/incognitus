@@ -215,6 +215,16 @@ e cola os pedaços.
   "Apagar tudo deste navegador" apaga também o acervo. Junto veio uma correção da web: os modelos do Hugging Face são
   lidos inteiros antes de ir ao Cache Storage (gravar a resposta em fluxo falhava com "Cache.put() encountered a network
   error", e o BERT da busca e o modelo da leitura rigorosa não baixavam).
+- **Diadorim: o acervo do servidor** (11/12/2026, `servidor/diadorim_acervo.py`): o acervo principal passa a ser as
+  **pastas do Google Drive compartilhadas com a conta Google do Diadorim** (uma conta comum, só dele) e as **páginas da
+  internet** cadastradas na aba (leis, Constituição). Um serviço no Mac do Qwen relê o Drive de hora em hora (subpastas,
+  arquivos soltos, drives compartilhados; Docs, Planilhas, Apresentações, .docx, .odt, .pdf com texto, .txt, .md, .html)
+  e as páginas uma vez por dia (o texto riscado, revogado no padrão do Planalto, fica de fora); o que deixa de ser
+  compartilhado sai do acervo. Os vetores são do Ollama do servidor (bge-m3). A busca vai ao servidor pela rota
+  `ia-local/api/diadorim/*` do portal e pelo porteiro, com a pergunta já anonimizada; os documentos postos no navegador
+  continuam valendo, como complemento (os dois entram alternados). Para uma IA da nuvem, cada trecho das pastas e o nome
+  do documento passam antes pelo motor; os das páginas, não. O acervo do servidor é um só para todos os convidados.
+  Instalação: `servidor/LEIA-ME.md`. O OneDrive fica para depois.
 - **Sobre** (19/11/2026): o botão ao lado das Configurações explica, pelos conceitos da LGPD (arts. 5º, III e XI, 12 e
   13, § 4º), o que é anonimização e pseudonimização, o que o Incognitus faz (pseudonimização, com o mapa guardado à
   parte) e os limites dele.

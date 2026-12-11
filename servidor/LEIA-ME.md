@@ -75,3 +75,46 @@ E o DNS: `cloudflared tunnel route dns <túnel> qwen.<domínio>`.
 - Por isso, no Qwen do servidor a Minuta pelo modelo manda até 60 mil caracteres dos autos (o começo e os atos mais
   recentes), no tamanho que cabe no contexto configurado (padrão: 32.768 tokens). Desliga o raciocínio (`think: false`)
   e põe temperatura 0,2.
+
+## O acervo do Diadorim (11/12/2026)
+
+`diadorim_acervo.py` mantém o acervo que o Diadorim consulta: as pastas do Google Drive compartilhadas com a conta
+Google do Diadorim e as páginas da internet cadastradas na aba Diadorim. Roda neste Mac, ao lado do Ollama.
+
+```
+navegador → /incognitus/webapp/ia-local/api/diadorim/…   (função do Pages, a mesma do Qwen)
+  └─ túnel → porteiro (127.0.0.1:11436): GET estado; POST busca, paginas, paginas/remover, atualizar
+       └─ acervo (127.0.0.1:11437) → Ollama /api/embed (bge-m3) e Google Drive (conta do Diadorim, só leitura)
+```
+
+- De hora em hora: lista o que foi compartilhado com a conta (pastas com subpastas, arquivos soltos e os drives
+  compartilhados de que ela é membro), baixa só o que mudou, tira o texto, corta em trechos de ~1.100 caracteres e
+  guarda os vetores em `~/.diadorim/acervo.sqlite`. O que deixou de ser compartilhado sai na rodada seguinte.
+- Uma vez por dia: relê as páginas. Só endereço público da internet (nada da rede interna). O riscado (`<strike>`,
+  `<s>`, `<del>`) fica de fora. Se o título da página é um código ("L8069"), o nome vira a epígrafe ("LEI Nº 8.069…").
+- Formatos: Google Docs, Planilhas e Apresentações (exportados como texto), .docx, .odt, .pdf com texto (pdftotext; PDF
+  digitalizado aparece na lista de erros), .txt, .md, .csv, .html, .rtf. Até 40 MB por arquivo.
+- O log tem a hora, o caminho, o código e o tempo; de arquivo com erro, só o ID.
+
+### Instalar (uma vez)
+
+1. **A conta do Diadorim**: crie a conta Google dele (ex.: uma conta Gmail nova) e guarde a senha.
+2. **O cliente OAuth**: no Google Cloud (o mesmo projeto do Incognitus web serve), ative a **Google Drive API**; em
+   "Credenciais", crie um **ID do cliente OAuth** do tipo **App para computador** e baixe o JSON para
+   `~/.diadorim/cliente.json`. Na "Tela de permissão OAuth", deixe o app **Em produção** (em "Teste", o Google derruba
+   o acesso a cada 7 dias). Como o app não é verificado, o login mostra o aviso "O Google não verificou este app":
+   clique em "Avançado" e continue — só a conta do Diadorim passa por ele.
+3. **Autorize** (sem sudo), entrando com a conta do Diadorim:
+   `python3 servidor/diadorim_acervo.py autorizar`
+4. **Instale o serviço** (também atualiza o porteiro e baixa o bge-m3):
+   `sudo bash servidor/instalar_diadorim.sh`
+5. Se faltar: `brew install poppler` (os PDFs).
+
+Depois, é só compartilhar as pastas com o e-mail do Diadorim (Leitor basta). A aba mostra o e-mail, as pastas, as
+páginas, quantos trechos cada uma deu e os arquivos que não entraram.
+
+**Atenção (portal)**: a função do Pages (`functions/incognitus/webapp/`, repositório do portal) tem de repassar ao túnel
+também os caminhos `ia-local/api/diadorim/…` (GET e POST), como já faz com `ia-local/api/chat`. Se ela só deixa passar
+`chat` e `tags`, a aba mostra "o acervo do servidor não respondeu" até que se acrescente essa linha.
+
+Para testar sem o serviço: `python3 servidor/diadorim_acervo.py rodada` (uma rodada e o resumo do acervo).

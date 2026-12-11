@@ -7,7 +7,9 @@ sem senha"). Fica na frente do Ollama do Mac servidor e só deixa passar quem tr
     e põe o cabeçalho X-Qwen-Segredo. O navegador nunca vê o segredo.
   - opcional, a rede local (QWEN_REDE=0.0.0.0:11435): exige "Authorization: Bearer <senha>". Desligada por padrão.
 
-Só passam três caminhos: POST /api/chat, GET /api/tags e GET /api/version. Os de administração do Ollama (pull,
+Só passam três caminhos: POST /api/chat, GET /api/tags e GET /api/version. E, desde 11/12/2026, os do acervo do
+Diadorim (GET /api/diadorim/estado; POST /api/diadorim/busca, /paginas, /paginas/remover e /atualizar), repassados ao
+diadorim_acervo.py (127.0.0.1:11437). Os de administração do Ollama (pull,
 delete, create, push, copy…) não passam. O pedido é refeito só com os campos conhecidos, o modelo tem de estar
 instalado, e o contexto e a saída têm teto.
 
@@ -41,6 +43,9 @@ MAX_CORPO = 8 * 1024 * 1024                         # 8 MB de pedido (os autos j
 MAX_CTX = int(os.environ.get("QWEN_MAX_CTX", "65536"))
 MAX_SAIDA = 16384
 BATIDA = 10                                         # s entre as linhas em branco, enquanto o Qwen pensa
+ACERVO = os.environ.get("QWEN_ACERVO", "127.0.0.1:11437")   # o acervo do Diadorim (diadorim_acervo.py)
+ACERVO_GET = {"/api/diadorim/estado"}
+ACERVO_POST = {"/api/diadorim/busca", "/api/diadorim/paginas", "/api/diadorim/paginas/remover", "/api/diadorim/atualizar"}
 MAX_FILA = int(os.environ.get("QWEN_MAX_FILA", "4"))  # pedidos de chat ao mesmo tempo (o Ollama atende um por vez)
 OPCOES = {"num_ctx", "num_predict", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "repeat_penalty",
           "repeat_last_n", "seed", "stop", "num_keep"}
@@ -85,6 +90,17 @@ def modelos_instalados():
             except (OSError, ValueError):
                 pass
         return set(_modelos["lista"])
+
+
+def acervo(metodo, caminho, corpo=None):
+    h, p = ACERVO.rsplit(":", 1)
+    c = http.client.HTTPConnection(h, int(p), timeout=300)
+    try:
+        c.request(metodo, caminho, body=corpo, headers={"Content-Type": "application/json"} if corpo is not None else {})
+        r = c.getresponse()
+        return r.status, r.read()
+    finally:
+        c.close()
 
 
 def num(v, lo, hi):
@@ -175,6 +191,12 @@ class Porteiro(BaseHTTPRequestHandler):
         t0, cam = time.time(), self.caminho()
         if not self.autorizado():
             code, n = 403, self.json(403, {"error": "proibido"})
+        elif cam in ACERVO_GET:
+            try:
+                code, b = acervo("GET", cam)
+                n = self.json(code, json.loads(b or b"{}"))
+            except (OSError, ValueError) as e:
+                code, n = 502, self.json(502, {"error": "o acervo do Diadorim não respondeu neste servidor (" + e.__class__.__name__ + ")"})
         elif cam in ("/api/tags", "/api/version"):
             try:
                 code, b = ollama("GET", cam)
@@ -190,6 +212,21 @@ class Porteiro(BaseHTTPRequestHandler):
         try:
             if not self.autorizado():
                 code, n = 403, self.json(403, {"error": "proibido"})
+                return
+            if cam in ACERVO_POST:
+                try:
+                    tam = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    tam = -1
+                if tam < 0 or tam > 65536:
+                    self.close_connection = True
+                    code, n = 413, self.json(413, {"error": "pedido grande demais"})
+                    return
+                try:
+                    code, b = acervo("POST", cam, self.rfile.read(tam) if tam else b"{}")
+                    n = self.json(code, json.loads(b or b"{}"))
+                except (OSError, ValueError) as e:
+                    code, n = 502, self.json(502, {"error": "o acervo do Diadorim não respondeu neste servidor (" + e.__class__.__name__ + ")"})
                 return
             if cam != "/api/chat":
                 code, n = 404, self.json(404, {"error": "caminho desconhecido"})

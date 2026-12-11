@@ -46,12 +46,16 @@ export default [
   "    </div>\n" +
   "    <div class=\"dd-grade\">\n" +
   "      <aside class=\"dd-acervo\">\n" +
-  "        <div class=\"linha\"><h3>Acervo</h3><span id=\"dd_resumo\" class=\"suave\"></span></div>\n" +
+  "        <div class=\"linha\"><h3>Acervo</h3><span id=\"dd_total\" class=\"suave\"></span></div>\n" +
+  "        <div id=\"dd_srv\" class=\"dd-srv\"></div>\n" +
+  "        <form id=\"dd_form_pagina\" class=\"dd-pagina\"><input type=\"url\" id=\"dd_url\" placeholder=\"https://www.planalto.gov.br/…\" aria-label=\"Endereço da página\"><button type=\"submit\" class=\"ghost pequeno\">+ Página</button></form>\n" +
+  "        <div class=\"linha dd-sub\"><h4>Só neste navegador</h4><span id=\"dd_resumo\" class=\"suave\"></span></div>\n" +
   "        <ul id=\"dd_docs\" class=\"dd-docs\"></ul>\n" +
   "        <div class=\"linha\"><button type=\"button\" id=\"dd_bt_docs\" class=\"ghost pequeno\">+ Documentos</button><button type=\"button\" id=\"dd_bt_apagar\" class=\"ghost pequeno\" hidden>Apagar o acervo</button></div>\n" +
   "        <input type=\"file\" id=\"dd_arquivos\" multiple accept=\".docx,.pdf,.txt,.md\" hidden>\n" +
-  "        <p class=\"dica\">Modelos, peças, normas e orientações (.docx, .pdf com texto, .txt). Também dá para arrastar os arquivos para cá. Cada um é <b>anonimizado neste navegador</b> antes de entrar; o acervo guarda só o texto anonimizado, e o original não fica.</p>\n" +
-  "        <p class=\"dica\">À IA vão a sua pergunta, também anonimizada, e os trechos mais parecidos com ela. O Qwen do servidor não usa chave; nas IAs da nuvem, a chave é a sua.</p>\n" +
+  "        <p class=\"dica\"><b>Pastas do Drive:</b> compartilhe a pasta com o e-mail do Diadorim (acima), como faria com um colega; ele lê as subpastas e relê tudo de hora em hora. O que deixar de ser compartilhado sai do acervo. <b>Páginas</b> (leis, Constituição): cole o endereço; ele relê uma vez por dia e deixa de fora o texto riscado (revogado).</p>\n" +
+  "        <p class=\"dica\"><b>Só neste navegador:</b> arquivos (.docx, .pdf com texto, .txt) que você põe aqui ou arrasta; são anonimizados antes de entrar e não saem deste navegador.</p>\n" +
+  "        <p class=\"dica\">À IA vão a sua pergunta, anonimizada, e os trechos mais parecidos com ela. Para as IAs da nuvem, os trechos das pastas também são anonimizados antes; para o Qwen do servidor, vão como estão, porque ele roda no mesmo Mac do acervo.</p>\n" +
   "      </aside>\n" +
   "      <div class=\"dd-conversa-col\">\n" +
   "        <div id=\"dd_conversa\" class=\"dd-conversa\" aria-live=\"polite\"></div>\n" +
