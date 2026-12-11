@@ -469,6 +469,12 @@ var SkiaMotor = (function () {
     api: 2, versao: ANON_VERSAO, configurar: configurar, lerPdftotext: lerPdftotext, aplicarOcr: aplicarOcr,
     anonimizar: anonimizar, anonimizarCaso: anonimizarCaso, partesDoNomeDeArquivo: partesDoNomeDeArquivo,
     nomeAnonimizado: nomeAnonimizado, charsUteisServico: charsUteisServico, textoDoOcr: textoDoOcr,
-    reidentificar: reidentificar, trechos: trechos, sobras: sobras, dicionario: dicionario
+    reidentificar: reidentificar, trechos: trechos, sobras: sobras, dicionario: dicionario,
+    // 🗜️ a compactação da saída (motor 1.13.0 em diante): as funções do Graphé, para a suíte comparar com as do app
+    // (modulo/compactar.js, que é o que o app usa). null no motor extraído de um graphe.js que ainda não as tem.
+    compactar: (typeof _anonCompactarPaginas_ === 'function') ? {
+      estado: _anonCompactoEstado_, pagina: _anonCompactarPagina_, paginas: _anonCompactarPaginas_, corpo: _anonCompactarCorpo_,
+      txt: _anonCompactarTxt_, semMarcaDagua: _anonSemMarcaDagua_, cabecalho: _anonCabComCompactacao_, confere: _anonCompactacaoConfere_
+    } : null
   };
 })();

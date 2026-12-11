@@ -1297,6 +1297,8 @@ async function gravarCaso(g, nomesUsados) {
     its.forEach((i) => { i.rodada = repasse.rodada; });   // o que o porteiro achou em claro e anotou, para a janela do 🧠
     marcar('gravando');
     const destino = estado.ajustes.saida === 'outra' ? estado.ajustes.pastaSaida : null;
+    // a compactação da saída (11/12/2026): por último, depois do motor, do contexto e do porteiro, que leem o leiaute
+    const compacto = compactarCaso(r);
     const textoDoCaso = autosParaIa(r);
     // o alerta de contexto: o que ainda pode identificar alguém sem nome nenhum ("o único…", "filho do prefeito")
     const alertasDoCaso = alertaLigado() ? Contexto.alertas(textoDoCaso, JSON.parse(r.mapaJson)) : [];
@@ -1315,6 +1317,9 @@ async function gravarCaso(g, nomesUsados) {
       if (k === 0 && !contextoLigado()) i.avisos.push('anonimização simples: município, cargo, empresa, número do processo e autoridades ficaram em claro');
       if (k === 0 && nCtx) i.avisos.push('contexto: ' + nCtx + (nCtx === 1 ? ' trecho tarjado' : ' trechos tarjados') + ' (' +
         Object.keys(repasse.contexto).map((t) => Contexto.TIPOS[t] + ' ' + repasse.contexto[t]).join(', ') + ')');
+      const cp = compacto.porDoc[k];
+      if (cp && cp.marca.length) i.avisos.push('marca-d\'água de dígitos tirada ' + (cp.marca.length === 1 ? 'da página ' : 'das páginas ') + Compactar.faixas(cp.marca) +
+        ' (' + cp.marcaLinhas + ' linhas só com 1–3 dígitos), no PDF e no texto');
       i.saida = await invoke('gravar_saida', { pedido: {
         origem: i.caminho, destino, versao_motor: r.versao, nome_saida: nome,
         cabecalho: r.cabecalho.normalize('NFC'), paginas: d.paginas.map((p) => p.normalize('NFC')),
@@ -2071,11 +2076,34 @@ async function conversaMpa(base, mensagens, ctx) {
   throw new Error('A IA pediu consultas demais sem terminar a resposta.');
 }
 
-/** O texto anonimizado do caso inteiro, como vai à IA: o cabeçalho e cada documento com as páginas numeradas. */
+/** A compactação da saída do caso (compactar.js, 11/12/2026), no lugar: as páginas do PDF perdem só a marca-d'água de
+ *  dígitos (a diagramação fica); cada documento ganha `paginasIa` (as páginas compactadas, para o texto que vai à IA) e
+ *  o .txt, se houver, sai compactado. Devolve { info (o caso inteiro, na numeração do caso), porDoc: [o que saiu de cada um] }. */
+function compactarCaso(r) {
+  const docs = r.documentos || [], porDoc = [];
+  let info = null;
+  for (const d of docs) {
+    const est = Compactar.estado();
+    d.paginasIa = Compactar.paginas(d.paginas, est);
+    d.paginas = d.paginas.map((p) => Compactar.semMarcaDagua(p).texto);
+    if (typeof d.texto === 'string') d.texto = Compactar.txt(d.texto).texto;
+    porDoc.push(est);
+    // no cabeçalho do caso, as páginas da marca-d'água vão na numeração do caso (a da linha "DOCUMENTOS DESTE CASO")
+    const noCaso = Object.assign({}, est, { marca: est.marca.map((n) => n + ((d.de || 1) - 1)) });
+    info = info ? Object.assign(Compactar.somar(info, noCaso), { paginas: info.paginas + est.paginas }) : noCaso;
+  }
+  r.compactacao = info;
+  return { info, porDoc };
+}
+
+/** O texto anonimizado do caso inteiro, como vai à IA: o cabeçalho e cada documento com as páginas numeradas —
+ *  compactado (compactarCaso), com a linha "COMPACTAÇÃO:" no cabeçalho e a linha de fim, para quem lê conferir que chegou
+ *  ao fim do arquivo. */
 function autosParaIa(r) {
-  const docs = r.documentos || [];
-  return [r.cabecalho].concat(docs.map((d, k) => '===== DOCUMENTO ' + (k + 1) + ' de ' + docs.length + ': ' + (d.nomeIa || d.nomeSaida) + ' =====\n\n' +
-    d.paginas.map((p, n) => '— página ' + (n + 1) + ' —\n' + p).join('\n\n'))).join('\n\n').normalize('NFC');
+  const docs = r.documentos || [], c = r.compactacao || null;
+  const paginas = docs.reduce((n, d) => n + (d.paginasIa || d.paginas).length, 0);
+  return [c ? Compactar.cabecalho(r.cabecalho, c) : r.cabecalho].concat(docs.map((d, k) => '===== DOCUMENTO ' + (k + 1) + ' de ' + docs.length + ': ' + (d.nomeIa || d.nomeSaida) + ' =====\n\n' +
+    (d.paginasIa || d.paginas).map((p, n) => '— página ' + (n + 1) + ' —\n' + p).join('\n\n'))).concat(c ? [Compactar.fimDosAutos(paginas)] : []).join('\n\n').normalize('NFC');
 }
 
 function usdDe(modelo, u) {
