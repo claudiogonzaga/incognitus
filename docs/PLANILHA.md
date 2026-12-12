@@ -57,6 +57,21 @@ anonimiza e o caso é achado pelo número). Caso com autos e sem linha: liga pel
 não, "Pôr na planilha" cria a linha em cima (linha 2), A MINUTAR, com ID_ATO novo. Linha apagada: o caso só da planilha
 sai da mesa; o que tem autos fica, marcado.
 
+## Devolver para a IA refazer (12/12/2026)
+
+Pedido do Promotor: devolver a minuta "não para refazer, corrigir a equipe, mas para a IA refazer, corrigir". O status é
+`🤖 PARA IA REFAZER`, o mesmo nas duas pontas (no Graphé, `_STATUS_IA_REFAZER_`), e atravessa a planilha como texto, nos
+dois sentidos.
+
+- **Painel lateral**: "Avaliar e devolver para a IA refazer" pede o **Feedback para a IA** (o recado é obrigatório), põe o
+  status e, se os autos estão aqui, a IA refaz na hora: com a conversa do 🧠 aberta, a mesma conversa reescreve a peça
+  (como o "➕ Complementar"); sem ela, uma conversa nova leva o recado e a minuta anterior, se o app a guardou.
+- **🤖 Refazer os devolvidos** (barra de ações): todos os casos com esse status e recado escrito, marcados ou não — os que
+  o Promotor devolveu no painel do Graphé chegam por aqui. Um caso abre a janela do 🧠; vários, a janela do lote.
+- Refeita, a minuta volta a `PARA PROMOTOR CORRIGIR | MPA` (por `IA`, que o diário marca como `origemIa`).
+- **Exceção à regra de baixo**: o FEEDBACK_PARA_IA, e só ele, vai à IA neste caso — é o recado que o Promotor escreveu para
+  ela. Antes de sair, passa pelo mapa do caso (os nomes viram tokens) e pelo porteiro, como o que se digita na janela do 🧠.
+
 ## O diário (SINC_INCOGNITUS) e o Graphé
 
 Gravação pela API não dispara o onEdit. Cada célula gravada vira uma linha no diário (aba oculta SINC_INCOGNITUS, que o
@@ -70,7 +85,8 @@ o Incognitus grava as células e não anota nada.
 O navegador fala direto com o Google, com o acesso da própria pessoa (nada de token compartilhado; nada passa pelo
 portal). O acesso do Google é conferido contra o e-mail da sessão do portal. A Mesa e o espelho ficam no IndexedDB
 separados por conta e cifrados (AES-256-GCM) com uma chave que o portal deriva do e-mail (HMAC do segredo do portal).
-Nada que veio da planilha (requerido, feedback, obs) entra em pedido à IA.
+Nada que veio da planilha (requerido, feedback, obs) entra em pedido à IA — salvo o FEEDBACK_PARA_IA da minuta devolvida
+para a IA refazer, com tokens e porteiro (acima).
 
 ## Configuração (já feita em 09/12/2026)
 

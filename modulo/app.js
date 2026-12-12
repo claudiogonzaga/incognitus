@@ -245,14 +245,18 @@ function desenharFiltros() {
 // com o valor, a hora e quem mudou — o formato que a sincronização entre computadores vai usar (docs/SINCRONIZACAO.md).
 // Os caminhos dos arquivos ficam em `local`, que nunca sincroniza. No teste de ponta a ponta a mesa não é lida nem gravada.
 const STATUS_GRAPHE = ['A MINUTAR', 'CORRIGIDO PELO PROMOTOR (ENVIAR)', 'LANÇADO SIMP', '🔧CORRIGIR/REFAZER', '🔧CORRIGIR/REFAZER | PC1',
-  '🎧PARA EQUIPE TRANSCREVER MÍDIAS', 'ATA CORRIGIDA (CHAMAR PARA ASSINAR)', 'PETICIONAR EM LOTE', 'ENVIAR PJE - ERRO EM LOTE', 'PETICIONADO PJE',
+  '🤖 PARA IA REFAZER', '🎧PARA EQUIPE TRANSCREVER MÍDIAS', 'ATA CORRIGIDA (CHAMAR PARA ASSINAR)', 'PETICIONAR EM LOTE', 'ENVIAR PJE - ERRO EM LOTE', 'PETICIONADO PJE',
   'FAZENDO A MINUTA (TIRAR QUANDO TERMINAR)', 'FEITO, MAS NÃO UTILIZADO', 'Conferir informações (transcrições, IDs, referências, etc.)',
   'DEVOLVIDO p/ promotor após correções/conferências', 'para ASSESSORIA CONFERIR e TERMINAR A MINUTA', 'PARA PROMOTOR CORRIGIR',
   'PARA PROMOTOR CORRIGIR | MPA', 'ENVIADO ASSESSORIA'];
 const STATUS_INATIVOS = ['LANÇADO SIMP', 'FEITO, MAS NÃO UTILIZADO', 'PETICIONADO PJE'];
 const STATUS_MPA = 'PARA PROMOTOR CORRIGIR | MPA';
+// 12/12/2026 (pedido do usuário: "devolver ... não para refazer, corrigir a equipe, mas para a IA refazer, corrigir"): o mesmo
+// status do Graphé (_STATUS_IA_REFAZER_). A minuta volta para a IA com o "Feedback para a IA" e, refeita, vai a STATUS_MPA.
+const STATUS_IA_REFAZER = '🤖 PARA IA REFAZER';
+const devolvidoAIa = (rec) => !!rec && /PARA IA REFAZER/.test(campo(rec, 'status'));
 /** A cor do STATUS, como na planilha do Graphé (STATUS_CORES). */
-const corStatus = (s) => /LANÇADO SIMP/.test(s) ? 'simp' : /CORRIGIR\/REFAZER \| PC1/.test(s) ? 'refazer2' : /CORRIGIR\/REFAZER/.test(s) ? 'refazer'
+const corStatus = (s) => /PARA IA REFAZER/.test(s) ? 'ia' : /LANÇADO SIMP/.test(s) ? 'simp' : /CORRIGIR\/REFAZER \| PC1/.test(s) ? 'refazer2' : /CORRIGIR\/REFAZER/.test(s) ? 'refazer'
   : /TRANSCREVER MÍDIAS/.test(s) ? 'midia' : /PETICIONAR EM LOTE/.test(s) ? 'lote' : /CORRIGIDO PELO PROMOTOR/.test(s) ? 'enviar'
   : /DEVOLVIDO p\/ promotor|ASSESSORIA CONFERIR/.test(s) ? 'ass' : /PARA PROMOTOR CORRIGIR/.test(s) ? 'mpa' : '';
 const BADGES = [['bom', 'Perfeita'], ['bom', 'Criativa'], ['bom', 'Olho de lupa'], ['bom', 'Obra-prima'],
@@ -332,7 +336,7 @@ async function reanonimizar(mapas) {
   return ids;
 }
 /** 🧠 no caso: se o texto anonimizado não está mais na memória (caso guardado), anonimiza de novo antes. Devolve o `m`. */
-async function gerarNoCaso(mapa, abrir) {
+async function gerarNoCaso(mapa, abrir, devolvida) {
   let mp = mapa;
   if (!estado.autosAnon[mp]) {
     const ids = await reanonimizar([mp]);
@@ -340,10 +344,34 @@ async function gerarNoCaso(mapa, abrir) {
     if (!it) return { etapa: 'erro', erro: 'Não consegui anonimizar os autos de novo.' };
     mp = it.saida.mapa;
   }
-  const p = rodarMpa(mp);
+  const p = rodarMpa(mp, devolvida);
   if (abrir) abrirMpa(mp);   // a janela abre na hora, com os passos ao vivo
   return p;
 }
+/** 12/12/2026: a minuta devolvida para a IA (🤖 PARA IA REFAZER) é refeita com o "Feedback para a IA". Com a conversa do 🧠
+ *  ainda aberta, a mesma conversa reescreve a peça (o "➕ Complementar", com o recado); sem ela, uma conversa nova leva o
+ *  recado e, se o app a guardou, a minuta devolvida. O recado e a minuta passam pelo mapa do caso (tokens) e pelo porteiro. */
+async function refazerPelaIa(mapa, abrir) {
+  const rec = recDoMapa(mapa), recado = rec ? String(campo(rec, 'feedbackIa') || '').trim() : '';
+  if (!recado || casoTrabalhando(mapa)) return estado.mpa[mapa];
+  const m0 = estado.mpa[mapa];
+  if (m0 && m0.etapa === 'pronto' && m0.conv && m0.minuta) {
+    const p = responderMpa(mapa, 'complementar', recado);
+    if (abrir) abrirMpa(mapa);
+    return p;
+  }
+  let anterior = '';
+  if (rec.local.minutaReal) {
+    try {
+      const t = String((await invoke('ler_texto', { caminho: rec.local.minutaReal })) || ''), k = t.indexOf(MPA_SEPARADOR);
+      anterior = k >= 0 ? t.slice(k + MPA_SEPARADOR.length).trim() : '';
+    } catch (e) { anterior = ''; }
+  }
+  return gerarNoCaso(mapa, abrir, { recado, anterior });
+}
+/** Gerar ou refazer: a devolvida para a IA vai com o recado; as outras, como sempre. */
+const minutaNoCaso = (mapa, abrir) => (devolvidoAIa(recDoMapa(mapa)) && String(campo(recDoMapa(mapa), 'feedbackIa') || '').trim()
+  ? refazerPelaIa(mapa, abrir) : gerarNoCaso(mapa, abrir));
 
 /** A mesa acompanha a fila: registros dos casos prontos, a lápide, a contagem do aprendizado e o que saiu da fila (arquivado). */
 function acompanharMesa() {
@@ -396,7 +424,7 @@ function anotarMinutaNaMesa(mapa, m, c) {
   if (alvo) porCampo(rec, 'template', alvo, 'IA');
   porCampo(rec, 'modeloIa', rotuloIa(c.ctx.ia), 'IA');
   if (m.minuta) {
-    if (['', 'A MINUTAR', STATUS_MPA].includes(campo(rec, 'status'))) porCampo(rec, 'status', STATUS_MPA, 'IA');
+    if (['', 'A MINUTAR', STATUS_MPA].includes(campo(rec, 'status')) || devolvidoAIa(rec)) porCampo(rec, 'status', STATUS_MPA, 'IA');
     porCampo(rec, 'autor', 'IA · ' + SkiaIas.nomeDoModelo(c.ctx.ia.provedor, c.ctx.ia.modelo), 'IA');
     porCampo(rec, 'dataMinuta', hojeLocal(), 'IA');
   }
@@ -531,7 +559,9 @@ function desenhar() {
   const pendentes = vivos.filter((i) => i.etapa === 'fila' || i.etapa === 'refazer').length;
   const casos = new Set(vivos.filter((i) => i.saida && i.saida.mapa).map((i) => i.saida.mapa));
   const corrigir = [...casos].filter((mp) => /PARA PROMOTOR CORRIGIR/.test(campo(recDoMapa(mp), 'status'))).length;
-  $('resumo').textContent = vivos.length ? casos.size + ' caso(s)' + (pendentes ? ' · ' + pendentes + ' a anonimizar' : '') + (corrigir ? ' · ' + corrigir + ' para corrigir' : '') + (erros ? ' · ' + erros + ' erro(s)' : '') : '';
+  const paraIa = [...casos].filter((mp) => devolvidoAIa(recDoMapa(mp))).length;
+  $('resumo').textContent = vivos.length ? casos.size + ' caso(s)' + (pendentes ? ' · ' + pendentes + ' a anonimizar' : '') + (corrigir ? ' · ' + corrigir + ' para corrigir' : '') +
+    (paraIa ? ' · ' + paraIa + ' devolvido(s) à IA' : '') + (erros ? ' · ' + erros + ' erro(s)' : '') : '';
   $('bt_parar').hidden = !estado.rodando;
   $('bt_limpar').hidden = !prontos && !lapides;
   const todos = f.querySelector('[data-marcar-todos]'), caixas = [...f.querySelectorAll('[data-marcar]')];
@@ -567,6 +597,12 @@ function marcadosDaMesa() {
 }
 /** Os casos marcados em que a ação cabe: gerar (sem minuta), refazer (com minuta) ou corrigir (minuta gerada nesta sessão). */
 function alvosDaAcao(qual) {
+  if (qual === 'devolvidos') {   // 12/12/2026: todos os casos devolvidos para a IA, marcados ou não, com o recado escrito
+    const vistos = new Set();
+    return estado.fila.filter((i) => !i.lapide && i.etapa === 'pronto' && i.saida && i.saida.mapa).map((i) => i.saida.mapa)
+      .filter((mp) => { if (vistos.has(mp)) return false; vistos.add(mp); const r = recDoMapa(mp);
+        return devolvidoAIa(r) && !!String(campo(r, 'feedbackIa') || '').trim() && !casoTrabalhando(mp); });
+  }
   const livres = marcadosDaMesa().casos.filter((mp) => !casoTrabalhando(mp));
   if (qual === 'gerar') return livres.filter((mp) => !temMinuta(mp));
   if (qual === 'refazer') return livres.filter((mp) => temMinuta(mp));
@@ -585,7 +621,8 @@ function desenharAcoes() {
   $('bt_rodar').disabled = estado.rodando || !n || !estado.worker;
   $('bt_rodar').textContent = estado.rodando ? 'Anonimizando…' : 'Anonimizar' + (n ? ' (' + n + ')' : '');
   $('ac_reid').disabled = mk.casos.length !== 1;
-  for (const [id, qual, rot] of [['ac_gerar', 'gerar', '🧠 Gerar minuta'], ['ac_refazer', 'refazer', '🔁 Refazer minuta'], ['ac_corrigir', 'corrigir', '🔎 Corrigir minuta']]) {
+  for (const [id, qual, rot] of [['ac_gerar', 'gerar', '🧠 Gerar minuta'], ['ac_refazer', 'refazer', '🔁 Refazer minuta'], ['ac_corrigir', 'corrigir', '🔎 Corrigir minuta'],
+    ['ac_devolvidos', 'devolvidos', '🤖 Refazer os devolvidos']]) {
     const a = alvosDaAcao(qual).length;
     $(id).disabled = !a || !!lote;
     $(id).textContent = rot + (a > 1 ? ' (' + a + ')…' : '');
@@ -603,12 +640,12 @@ async function aplicarAcao(qual) {
     if (!(m0 && m0.etapa === 'pronto' && m0.conv && m0.minuta)) return abrirPca(alvos[0]);
     return pcaDoCerebro(alvos[0], true);
   }
-  return gerarNoCaso(alvos[0], true);
+  return minutaNoCaso(alvos[0], true);
 }
 
 // ── o lote (18/11/2026, pedido do usuário: fazer ou corrigir várias minutas de uma vez, como o começo dos prompts
 // agênticos do Graphé: quantos processos, a preferência, a ordem) ──────────────────────────────────────────────────
-const LOTES = { gerar: 'Gerar minutas em lote', refazer: 'Refazer minutas em lote', corrigir: 'Corrigir minutas em lote' };
+const LOTES = { gerar: 'Gerar minutas em lote', refazer: 'Refazer minutas em lote', corrigir: 'Corrigir minutas em lote', devolvidos: 'Refazer pela IA as minutas devolvidas' };
 function abrirLote(qual) {
   const n = alvosDaAcao(qual).length;
   estado.loteQual = qual;
@@ -637,7 +674,7 @@ async function rodarLote() {
   try {
     for (const mapa of alvos) {
       if (estado.lote.parar) break;
-      const m = await (qual === 'corrigir' ? pcaDoCerebro(mapa, false) : gerarNoCaso(mapa, false));
+      const m = await (qual === 'corrigir' ? pcaDoCerebro(mapa, false) : minutaNoCaso(mapa, false));
       estado.lote.feitos++;
       if (m && m.etapa === 'erro') { estado.lote.erros++; if (pararNoErro) break; }
       desenhar();
@@ -709,6 +746,8 @@ function desenharPainel() {
       (i ? '<div class="cp"><span>Aprendizado da anonimização</span><div>' + ap + (ap === 1 ? ' lição' : ' lições') + ' · <button type="button" class="lk" data-aprender="' + esc(mapa) + '">ver e corrigir</button></div></div>' : '') +
       '<button type="button" class="larga ok" data-pnl-status="' + STATUS_GRAPHE.indexOf('CORRIGIDO PELO PROMOTOR (ENVIAR)') + '">Avaliar e marcar corrigido</button>' +
       '<button type="button" class="larga re" data-pnl-status="' + STATUS_GRAPHE.indexOf('🔧CORRIGIR/REFAZER') + '">Avaliar e mandar corrigir/refazer</button>' +
+      // 12/12/2026: devolver para a IA (não para a equipe) refazer, com o "Feedback para a IA" acima
+      '<button type="button" class="larga ia" data-pnl-ia="1" title="A IA refaz a minuta seguindo o Feedback para a IA; ela volta como ' + esc(STATUS_MPA) + '">Avaliar e devolver para a IA refazer</button>' +
       '<button type="button" class="pular" data-pnl-pular="1">⏭️ Pular esse por enquanto</button>' +
       (campo(rec, 'modeloIa') || campo(rec, 'dataMinuta') ? '<div class="rodape-pc">' + esc([campo(rec, 'modeloIa'), campo(rec, 'dataMinuta') ? 'minuta de ' + dataBrCurta(campo(rec, 'dataMinuta')) : ''].filter(Boolean).join(' · ')) + '</div>' : '') +
       '</div>';
@@ -737,6 +776,16 @@ function cliqueNoPainel(ev) {
   const st = alvo.closest('[data-pnl-status]');
   const proximo = () => { const cs = casosDaMesa(), k = cs.findIndex((x) => x.mapa === estado.selMapa); if (cs.length > 1) estado.selMapa = cs[(k + 1) % cs.length].mapa; };
   if (st && rec) { porCampo(rec, 'status', STATUS_GRAPHE[+st.dataset.pnlStatus] || 'A MINUTAR'); proximo(); desenhar(); return true; }
+  if (alvo.closest('[data-pnl-ia]') && rec) {   // 12/12/2026: devolver para a IA refazer — o recado é obrigatório
+    const ta = caso.querySelector('[data-campo="feedbackIa"]'), recado = String((ta && ta.value) || campo(rec, 'feedbackIa') || '').trim();
+    if (!recado) { if (ta) { ta.classList.add('falta'); ta.placeholder = 'escreva aqui o que a IA deve corrigir ao refazer'; ta.focus(); } return true; }
+    if (recado !== campo(rec, 'feedbackIa')) porCampo(rec, 'feedbackIa', recado);
+    porCampo(rec, 'status', STATUS_IA_REFAZER);
+    const mp = caso.dataset.pnlCaso;
+    proximo(); desenhar();
+    if (!mp.startsWith('rec:')) refazerPelaIa(mp, true);   // caso só da planilha: o status fica, à espera dos autos ou dos prompts agênticos
+    return true;
+  }
   if (alvo.closest('[data-pnl-pular]')) { proximo(); desenhar(); return true; }
   return false;
 }
@@ -1615,6 +1664,10 @@ const MPA_TAREFA_ORIENTADA = (t, suspensa) => MPA_TAREFA_MINUTA +
   (suspensa ? '\n\nA análise suspendeu a minuta, mas quem pede quer a peça mesmo assim: redija-a com o que há nos autos e marque ' +
     'com ==destaque== o que depender do que falta.' : '') +
   (t ? '\n\nORIENTAÇÃO DE QUEM PEDE (siga-a, mesmo que divirja da recomendação da análise):\n' + t : '');
+// 12/12/2026: a minuta devolvida pelo promotor para a IA refazer, numa conversa nova (a do 🧠 não está mais aberta).
+const MPA_TAREFA_DEVOLVIDA = (t, anterior) => 'ESTA MINUTA FOI DEVOLVIDA PELO PROMOTOR PARA A IA REFAZER/CORRIGIR. Faça a análise e ' +
+  'a minuta de novo, corrigindo o que ele pede, e mantenha o que ele não mandou mudar.\n\nO QUE O PROMOTOR PEDE:\n' + t +
+  (anterior ? '\n\n===== MINUTA ANTERIOR (a devolvida) =====\n' + anterior + '\n===== FIM DA MINUTA ANTERIOR =====' : '');
 const MPA_TAREFA_COMPLEMENTO = (t) => 'Quem pediu a minuta leu a peça e pede isto:\n\n' + t + '\n\nReescreva a peça inteira ' +
   'incorporando o pedido. Mantenha o que não foi pedido para mudar. Use os tokens « » no lugar dos nomes e dados, como nos ' +
   'autos. Responda só com a minuta.';
@@ -2267,7 +2320,7 @@ async function trabalharMpa(mapa, m, fn, volta) {
   return m;
 }
 
-async function rodarMpa(mapa) {
+async function rodarMpa(mapa, devolvida) {
   const m = estado.mpa[mapa] = { etapa: 'prompt', msg: 'lendo o seu prompt', t0: Date.now(), itens: [], rodada: [], rev: 0 };
   return trabalharMpa(mapa, m, async () => {
     const ia = escolhaIa(), P = SkiaIas.PROVEDORES[ia.provedor];
@@ -2317,6 +2370,10 @@ async function rodarMpa(mapa) {
     const user1 = { role: 'user', content: [
       { type: 'text', text: 'AUTOS ANONIMIZADOS (Incognitus)\n\n' + autos, cache_control: { type: 'ephemeral' } },
       { type: 'text', text: MPA_TAREFA_ANALISE }] };
+    if (devolvida && devolvida.recado) {
+      user1.content.push({ type: 'text', text: MPA_TAREFA_DEVOLVIDA(await tok(devolvida.recado), devolvida.anterior ? await tok(devolvida.anterior) : '') });
+      passo(m, '🤖 Devolvida para a IA refazer: o seu recado' + (devolvida.anterior ? ' e a minuta anterior vão' : ' vai') + ' junto (os nomes viram tokens)');
+    }
     const base = { model: modelo, max_tokens: MPA_MAX_TOKENS, system: sis.texto };
     if ((ia.provedor === 'anthropic' || P.formato === 'anthropic') && ia.esforco) base.output_config = { effort: ia.esforco };
     if (sis.livro) base.tools = sis.livro.pasta ? [FERRAMENTA_BUSCAR_MODELOS, FERRAMENTA_LER_MODELO] : [FERRAMENTA_LER_MODELO];
@@ -3378,6 +3435,7 @@ function ligar() {
   $('ac_gerar').onclick = () => aplicarAcao('gerar');
   $('ac_refazer').onclick = () => aplicarAcao('refazer');
   $('ac_corrigir').onclick = () => aplicarAcao('corrigir');
+  $('ac_devolvidos').onclick = () => { const a = alvosDaAcao('devolvidos'); if (a.length > 1) abrirLote('devolvidos'); else if (a.length) refazerPelaIa(a[0], true); };
   $('ac_ia').onclick = () => abrirEscolhaIa(null);
   $('bt_voltar_mesa').onclick = () => mostrarAba('anon');
   $('fila').addEventListener('change', (ev) => {
