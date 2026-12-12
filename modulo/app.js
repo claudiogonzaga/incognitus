@@ -275,6 +275,8 @@ function porCampo(rec, k, v, quem) {
   if (!rec || JSON.stringify(campo(rec, k)) === JSON.stringify(v)) return false;
   rec.campos[k] = { v, t: new Date().toISOString(), por: quem || quemSou() };
   gravarMesa();
+  // 12/12/2026: corrigida pelo Promotor (aqui, no painel ou vindo da planilha), a minuta perde o marca-texto amarelo
+  if (k === 'status' && /CORRIGIDO PELO PROMOTOR/.test(String(v))) tirarAmareloDoCaso(rec).catch(() => {});
   // 09/12/2026: a planilha sincronizada (só na web, sinc.js) — o que não veio dela vai para ela
   if (quem !== 'planilha' && window.SkiaSinc) window.SkiaSinc.mudou();
   return true;
@@ -2829,6 +2831,44 @@ function editorMinuta() {
     if ($('bt_minuta_cortar')) mostrarTesoura();
   });
   return quillMinuta;
+}
+/** 12/12/2026, pedido do Promotor: "Quando eu coloco corrigido pelo promotor no status, automaticamente ele tira o
+ *  marca-texto amarelo de toda a minuta [...] tanto no grafê quanto no incógnito". Aqui sai da minuta que o app guarda:
+ *  o editor (o realce), o texto da IA (o destaque ==assim==), o .docx que o app gravou e o arquivo com os nomes reais.
+ *  O Google Doc do LINK_MINUTA é do Graphé: o status vai à planilha e a rodada dele tira o amarelo lá. Só o amarelo
+ *  sai; o texto e o resto da formatação ficam. */
+const DESTAQUE_MD_RE = /(?<!\\)==([^=\n]+?)==/g;
+const semDestaqueMd = (t) => (typeof t === 'string' ? t.replace(DESTAQUE_MD_RE, '$1') : t);
+function semRealceDelta(d) {
+  return { ops: ((d && d.ops) || []).map((op) => {
+    if (!op.attributes || !op.attributes.background) return op;
+    const a = Object.assign({}, op.attributes);
+    delete a.background;
+    return Object.keys(a).length ? { insert: op.insert, attributes: a } : { insert: op.insert };
+  }) };
+}
+async function tirarAmareloDoCaso(rec) {
+  await Promise.resolve();   // fora do mesmo passo de quem mudou o status
+  const mapa = rec && rec.local && rec.local.mapa, m = mapa ? estado.mpa[mapa] : null;
+  if (m) {
+    let mudou = false;
+    if (m.edicao && m.edicao.ops && m.edicao.ops.some((op) => op.attributes && op.attributes.background)) { m.edicao = semRealceDelta(m.edicao); mudou = true; }
+    for (const k of ['minuta', 'analise']) { const t = semDestaqueMd(m[k]); if (t !== m[k]) { m[k] = t; mudou = true; } }
+    if (mudou) {
+      const d = $('dlg_minuta');
+      if (quillMinuta && d && d.dataset.mapa === mapa) {   // a janela do editor aberta neste caso mostra já sem o amarelo
+        d.dataset.mapa = '';
+        quillMinuta.setContents(m.edicao || paragrafosParaDelta(mdParagrafos(minutaCompleta(m))), 'silent');
+        d.dataset.mapa = mapa;
+      }
+      if (m.docx && m.real) await gravarMinutaDocx(mapa).catch(() => {});
+    }
+  }
+  const real = rec && rec.local && rec.local.minutaReal;
+  if (real) {
+    const t = String((await invoke('ler_texto', { caminho: real })) || ''), novo = semDestaqueMd(t);
+    if (novo !== t) await invoke('gravar_texto', { caminho: real, texto: novo });
+  }
 }
 /** Os parágrafos da minuta como estão agora: o que foi editado aqui, ou o texto que a IA entregou. */
 function paragrafosDaMinuta(m) {

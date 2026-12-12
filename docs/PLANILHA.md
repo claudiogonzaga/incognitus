@@ -72,6 +72,14 @@ dois sentidos.
 - **Exceção à regra de baixo**: o FEEDBACK_PARA_IA, e só ele, vai à IA neste caso — é o recado que o Promotor escreveu para
   ela. Antes de sair, passa pelo mapa do caso (os nomes viram tokens) e pelo porteiro, como o que se digita na janela do 🧠.
 
+## Corrigida pelo Promotor: o marca-texto amarelo sai (12/12/2026)
+
+Pedido do Promotor: "Quando eu coloco corrigido pelo promotor no status, automaticamente ele tira o marca-texto amarelo
+de toda a minuta", "sempre nos dois". Quando o status vira `CORRIGIDO PELO PROMOTOR (ENVIAR)` (no painel, na mesa ou
+vindo da planilha), o Incognitus tira o realce da minuta que ele guarda: o editor, o destaque `==assim==` do texto da IA,
+o .docx que ele gravou e o arquivo com os nomes reais. O Google Doc do LINK_MINUTA é do Graphé: o status chega à
+planilha, o diário chama o onEdit e a rodada de 5 min do Graphé tira o amarelo do Doc. Só o amarelo sai.
+
 ## O diário (SINC_INCOGNITUS) e o Graphé
 
 Gravação pela API não dispara o onEdit. Cada célula gravada vira uma linha no diário (aba oculta SINC_INCOGNITUS, que o
