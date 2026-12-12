@@ -33,8 +33,47 @@ const CAMPOS = [
   { campo: 'linkTranscricao', colunas: ['LINK_TRANSCRICAO'], sentido: '←', tipo: 'link' },
   { campo: 'obs', colunas: ['OBS'], sentido: '←', tipo: 'texto' },
 ];
+// 12/12/2026 (as guias da Mesa: Judicial, Extrajudicial, Ofícios, Atendimentos e atas): as abas OFICIOS e
+// ATAS_E_ATENDIMENTOS do Graphé têm outras colunas e, por ora, SÓ DESCEM para a mesa (tudo '←'): o diário do Graphé
+// (SINC_ABAS_DADOS) só aplica os efeitos da edição na JUDICIAL e na EXTRA, então o Incognitus não escreve nelas.
+const CAMPOS_OFICIOS = [
+  { campo: 'pje', colunas: ['NUMERO_OFICIO'], sentido: '←', tipo: 'texto' },
+  { campo: 'ano', colunas: ['ANO'], sentido: '←', tipo: 'texto' },
+  { campo: 'status', colunas: ['STATUS'], sentido: '←', tipo: 'texto' },
+  { campo: 'autor', colunas: ['AUTOR_MINUTA'], sentido: '←', tipo: 'texto' },
+  { campo: 'destinatario', colunas: ['DESTINATARIO'], sentido: '←', tipo: 'texto' },
+  { campo: 'simp', colunas: ['SIMP'], sentido: '←', tipo: 'texto' },
+  { campo: 'assunto', colunas: ['ASSUNTO'], sentido: '←', tipo: 'texto' },
+  { campo: 'linkMinuta', colunas: ['LINK_MINUTA'], sentido: '←', tipo: 'link' },
+  { campo: 'template', colunas: ['TEMPLATE'], sentido: '←', tipo: 'template' },
+  { campo: 'dataMinuta', colunas: ['DATA_DA_MINUTA'], sentido: '←', tipo: 'data' },
+];
+const CAMPOS_ATAS = [
+  { campo: 'pje', colunas: ['SIMP'], sentido: '←', tipo: 'texto' },
+  { campo: 'dataAtendimento', colunas: ['DATA_ATENDIMENTO'], sentido: '←', tipo: 'data' },
+  { campo: 'hora', colunas: ['HORA'], sentido: '←', tipo: 'hora' },
+  { campo: 'atendido', colunas: ['ATENDIDO'], sentido: '←', tipo: 'texto' },
+  { campo: 'autor', colunas: ['AUTOR_MINUTA'], sentido: '←', tipo: 'texto' },
+  { campo: 'assunto', colunas: ['ASSUNTO'], sentido: '←', tipo: 'texto' },
+  { campo: 'linkMinuta', colunas: ['LINK_MINUTA'], sentido: '←', tipo: 'link' },
+  { campo: 'template', colunas: ['TEMPLATE'], sentido: '←', tipo: 'template' },
+  { campo: 'obs', colunas: ['OUTRAS_INFORMACOES'], sentido: '←', tipo: 'texto' },
+];
 const ID = 'ID_ATO';
 const IDENTIFICADORES = ['PJE', 'SIMP', 'NUMERO'];
+/** Os tipos de aba: os campos, a coluna do número, se o STATUS é obrigatório e se o Incognitus só lê. */
+const TIPOS = {
+  padrao: { campos: CAMPOS, ident: IDENTIFICADORES, status: true, rotulo: 'PJE (ou SIMP, ou NUMERO)' },
+  oficios: { campos: CAMPOS_OFICIOS, ident: ['NUMERO_OFICIO'], status: true, rotulo: 'NUMERO_OFICIO', soLeitura: true },
+  atas: { campos: CAMPOS_ATAS, ident: ['SIMP'], status: false, rotulo: 'SIMP', soLeitura: true },
+};
+const ABA_OFICIOS = 'OFICIOS', ABA_ATAS = 'ATAS_E_ATENDIMENTOS', ABA_ATAS_ANTIGA = 'ATENDIMENTOS';
+/** O tipo de uma aba pelo nome dela (as do Graphé); qualquer outra segue o contrato padrão. */
+function tipoDaAba(nome) {
+  const n = String(nome || '').trim().toUpperCase();
+  return n === ABA_OFICIOS ? 'oficios' : (n === ABA_ATAS || n === ABA_ATAS_ANTIGA) ? 'atas' : 'padrao';
+}
+const ATAS_DIAS = 30;   // o atendimento fica na mesa por 30 dias; o que ainda deve o cadastro no SIMP, até ser cadastrado
 const STATUS_INATIVOS = ['LANÇADO SIMP', 'FEITO, MAS NÃO UTILIZADO', 'PETICIONADO PJE'];
 
 /** O nome de um cabeçalho sem os enfeites: a primeira palavra em MAIÚSCULAS_COM_SUBLINHADO ('' se não há). */
@@ -43,8 +82,10 @@ function nomeDoCabecalho(h) {
   return m ? m[0] : '';
 }
 
-/** O relatório de uma aba: { ok, msg, colunas: { NOME: índice }, faltam: [], repetidas: [], semId }. */
-function validarContrato(cabecalhos) {
+/** O relatório de uma aba: { ok, msg, colunas: { NOME: índice }, faltam: [], repetidas: [], semId, tipo }.
+ *  `tipo`: 'padrao' (o de sempre), 'oficios' ou 'atas' (tipoDaAba). */
+function validarContrato(cabecalhos, tipo) {
+  const T = TIPOS[tipo] || TIPOS.padrao, nomeTipo = TIPOS[tipo] ? tipo : 'padrao';
   const colunas = {}, repetidas = [];
   (cabecalhos || []).forEach((h, i) => {
     const n = nomeDoCabecalho(h);
@@ -52,20 +93,20 @@ function validarContrato(cabecalhos) {
     if (n in colunas) { if (!repetidas.includes(n)) repetidas.push(n); return; }
     colunas[n] = i;
   });
-  const ident = IDENTIFICADORES.find((x) => x in colunas) || null;
+  const ident = T.ident.find((x) => x in colunas) || null;
   const faltam = [];
-  if (!ident) faltam.push('PJE (ou SIMP, ou NUMERO)');
-  if (!('STATUS' in colunas)) faltam.push('STATUS');
+  if (!ident) faltam.push(T.rotulo);
+  if (T.status && !('STATUS' in colunas)) faltam.push('STATUS');
   const semId = !(ID in colunas);
-  const usadas = CAMPOS.map((c) => c.colunas.find((n) => n in colunas)).filter(Boolean);
-  const doContrato = new Set([ID, ...IDENTIFICADORES, ...CAMPOS.flatMap((c) => c.colunas)]);
+  const usadas = T.campos.map((c) => c.colunas.find((n) => n in colunas)).filter(Boolean);
+  const doContrato = new Set([ID, ...T.ident, ...T.campos.flatMap((c) => c.colunas)]);
   const ok = !faltam.length && !semId && !repetidas.some((n) => doContrato.has(n));
   let msg;
   if (repetidas.some((n) => doContrato.has(n))) msg = 'Há colunas com o mesmo nome (' + repetidas.filter((n) => doContrato.has(n)).join(', ') + '): renomeie uma delas.';
   else if (faltam.length) msg = 'Faltam colunas: ' + faltam.join(', ') + '.';
   else if (semId) msg = 'Falta a coluna ID_ATO (o identificador de cada linha). O Incognitus pode criá-la no fim da aba.';
-  else msg = 'Pronta: ' + usadas.length + ' colunas sincronizadas.';
-  return { ok, msg, colunas, ident, faltam, repetidas, semId, usadas };
+  else msg = T.soLeitura ? 'Pronta: ' + usadas.length + ' colunas lidas (o Incognitus só lê esta aba).' : 'Pronta: ' + usadas.length + ' colunas sincronizadas.';
+  return { ok, msg, colunas, ident, faltam, repetidas, semId, usadas, tipo: nomeTipo };
 }
 
 // ── os valores ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -92,6 +133,16 @@ function dataIso(v) {
   if (m) { const a = m[3].length === 2 ? '20' + m[3] : m[3]; return a + '-' + pad(m[2]) + '-' + pad(m[1]); }
   return s;   // texto que não é data ("SEM PRAZO"): fica como está
 }
+/** A hora da planilha (fração do dia, 'HH:MM', 'HH:MM:SS') → 'HH:MM' ('' se vazia; o texto, se não for hora). */
+function horaTexto(v) {
+  if (v == null || v === '') return '';
+  if (typeof v === 'number') {
+    const min = Math.round((((v % 1) + 1) % 1) * 1440) % 1440;
+    return pad(Math.floor(min / 60)) + ':' + pad(min % 60);
+  }
+  const m = String(v).trim().match(/^(\d{1,2})[:hH](\d{2})/);
+  return m ? pad(m[1]) + ':' + m[2] : String(v).trim();
+}
 const dataBr = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || ''); };
 
 /** O valor comparável de um campo: o da mesa (`rec`) ou o da célula. Texto aparado; data em ISO; template pelo nome. */
@@ -99,6 +150,7 @@ function normalizar(def, v) {
   if (v == null) return '';
   if (def.tipo === 'template') return String(typeof v === 'object' ? (v.nome || '') : v).trim();
   if (def.tipo === 'data') return dataIso(v);
+  if (def.tipo === 'hora') return horaTexto(v);
   return String(v).replace(/\r\n/g, '\n').trim();
 }
 /** O valor para a mesa, vindo da célula (o template vira { nome }). */
@@ -153,7 +205,7 @@ function juntarLinha(defs, mesa, planilha, espelho) {
 /** Os campos que existem numa aba (pelo relatório do contrato), com o índice da coluna. */
 function camposDaAba(rel) {
   const out = [];
-  for (const def of CAMPOS) {
+  for (const def of (TIPOS[rel.tipo] || TIPOS.padrao).campos) {
     const nome = def.colunas.find((n) => n in rel.colunas);
     if (nome) out.push(Object.assign({}, def, { coluna: nome, indice: rel.colunas[nome] }));
   }
@@ -182,6 +234,23 @@ function valoresDaLinha(defs, valores) {
 }
 
 const ehInativo = (status) => STATUS_INATIVOS.includes(String(status || '').trim());
+/** O ofício já saiu (como no Graphé: STATUS com ENVIADO, fora o "ENVIADO ASSESSORIA"). */
+const oficioEnviado = (status) => /\bENVIADO\b/.test(String(status || '').toUpperCase()) && !/ENVIADO ASSESSORIA/.test(String(status || '').toUpperCase());
+/** A linha ainda é trabalho da mesa? `campos`: { campo: valor } (da célula ou da mesa); `hoje`: 'aaaa-mm-dd'.
+ *    padrão: STATUS que não é final; ofícios: nem final, nem enviado;
+ *    atas e atendimentos: tem o atendido e (deve o cadastro no SIMP, ou é dos últimos 30 dias, ou não tem data). */
+function ativa(tipo, campos, hoje) {
+  const c = campos || {};
+  if (tipo === 'oficios') return !ehInativo(c.status) && !oficioEnviado(c.status);
+  if (tipo === 'atas') {
+    if (!String(c.atendido == null ? '' : c.atendido).trim()) return false;
+    if (/CADASTRAR/i.test(String(c.pje || ''))) return true;
+    const d = dataIso(c.dataAtendimento), h = dataIso(hoje || new Date().toISOString());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return true;
+    return (Date.parse(h + 'T12:00:00Z') - Date.parse(d + 'T12:00:00Z')) / 86400000 <= ATAS_DIAS;
+  }
+  return !ehInativo(c.status);
+}
 
 /** O ID_ATO novo, no MESMO formato do _idAtoNovo_ do Graphé: "<número>-<aaaa_MM_dd_HH_mm_ss>", na hora de Cuiabá; "/" e
  *  espaços viram "_"; sem algarismo, SEM_NUMERO. `usados`: { id: 1 } (é atualizado). `agora`: ms (para os testes). */
@@ -213,7 +282,7 @@ function idDaPlanilha(texto) {
   return m ? m[1] : null;
 }
 
-const api = { CAMPOS, ID, STATUS_INATIVOS, nomeDoCabecalho, validarContrato, camposDaAba, indexarLinhas, valoresDaLinha,
+const api = { CAMPOS, TIPOS, ABA_OFICIOS, ABA_ATAS, tipoDaAba, ativa, oficioEnviado, horaTexto, ID, STATUS_INATIVOS, nomeDoCabecalho, validarContrato, camposDaAba, indexarLinhas, valoresDaLinha,
   normalizar, paraMesa, paraCelula, juntarLinha, dataIso, serialParaIso, isoParaSerial, dataBr, idAtoNovo, horaCuiaba,
   letra, idDaPlanilha, ehInativo };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

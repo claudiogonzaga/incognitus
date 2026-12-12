@@ -152,10 +152,20 @@ async function atualizarRegras(manual) {
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function nomeDe(c) { return c.split(/[\\/]/).pop(); }
 
-async function adicionar(caminhos) {
+async function adicionar(caminhos, paraRec) {
   const pdfs = await invoke('expandir_caminhos', { caminhos });
   const ja = new Set(estado.fila.filter((i) => !i.lapide && i.etapa !== 'pronto' && i.etapa !== 'erro').map((i) => i.caminho));
-  for (const c of pdfs) if (!ja.has(c)) { estado.fila.push({ id: estado.proximoId++, caminho: c, nome: nomeDe(c), etapa: 'fila', avisos: [] }); ja.add(c); }
+  // 12/12/2026 (as guias): os autos entram na guia aberta; numa guia que só vem da planilha (ofícios, atendimentos), vão para
+  // a Judicial, e a mesa vai junto para mostrá-los. Com `paraRec` ("＋ autos" de um caso da planilha), entram naquele caso.
+  const alvo = paraRec && mesa.casos[paraRec] ? mesa.casos[paraRec] : null;
+  const guia = alvo ? guiaDoRec(alvo) : (guiaAtual().soPlanilha ? GUIAS[0].id : guiaAtual().id);
+  let novos = 0;
+  for (const c of pdfs) if (!ja.has(c)) {
+    const it = { id: estado.proximoId++, caminho: c, nome: nomeDe(c), etapa: 'fila', avisos: [], guia };
+    if (alvo) it.paraRec = alvo.id;
+    estado.fila.push(it); ja.add(c); novos++;
+  }
+  if (novos && guiaAtual().id !== guia) estado.ajustes.guia = guia;
   desenhar();
 }
 
@@ -228,13 +238,14 @@ function grupoDo(i) {
   return 'fila';
 }
 function desenharFiltros() {
-  const soPl = casosSoNaPlanilha().length;
-  const n = { todos: estado.fila.length + soPl };
-  for (const i of estado.fila) { const g = grupoDo(i); n[g] = (n[g] || 0) + 1; }
+  const guia = guiaAtual().id, daGuia = estado.fila.filter((i) => guiaDoItem(i) === guia);
+  const soPl = casosSoNaPlanilha(guia).length;
+  const n = { todos: daGuia.length + soPl };
+  for (const i of daGuia) { const g = grupoDo(i); n[g] = (n[g] || 0) + 1; }
   if (soPl) n.planilha = soPl;
   if (!n[estado.filtro]) estado.filtro = 'todos';
   const usados = FILTROS.filter(([k]) => k !== 'todos' && n[k]);
-  $('filtros').hidden = usados.length < 2;
+  $('filtros').hidden = usados.length < 2 || !!guiaAtual().soPlanilha;
   $('filtros').innerHTML = FILTROS.filter(([k]) => k === 'todos' || n[k]).map(([k, r]) =>
     '<button class="' + (estado.filtro === k ? 'ativo' : '') + '" data-filtro="' + k + '">' + r + '<span>' + n[k] + '</span></button>').join('');
 }
@@ -259,6 +270,68 @@ const devolvidoAIa = (rec) => !!rec && /PARA IA REFAZER/.test(campo(rec, 'status
 const corStatus = (s) => /PARA IA REFAZER/.test(s) ? 'ia' : /LANÇADO SIMP/.test(s) ? 'simp' : /CORRIGIR\/REFAZER \| PC1/.test(s) ? 'refazer2' : /CORRIGIR\/REFAZER/.test(s) ? 'refazer'
   : /TRANSCREVER MÍDIAS/.test(s) ? 'midia' : /PETICIONAR EM LOTE/.test(s) ? 'lote' : /CORRIGIDO PELO PROMOTOR/.test(s) ? 'enviar'
   : /DEVOLVIDO p\/ promotor|ASSESSORIA CONFERIR/.test(s) ? 'ass' : /PARA PROMOTOR CORRIGIR/.test(s) ? 'mpa' : '';
+// ── as guias da Mesa (12/12/2026, pedido do usuário: "abas, só que essas abas ficam em cima ... do judicial, do extrajudicial
+// e dos ofícios, e dos atendimentos e atas, igual está no Graphé. Mas deve ser possível transitar entre essas abas") ─────
+// Cada guia é uma aba de trabalho da planilha do Graphé (JUDICIAL, EXTRA, OFICIOS, ATAS_E_ATENDIMENTOS). Judicial e
+// Extrajudicial recebem autos (anonimizar, 🧠, PCA). Ofícios e Atendimentos e atas vêm da planilha sincronizada (só na web,
+// sinc.js) e, por ora, são de leitura: o diário do Graphé só aplica os efeitos da edição na JUDICIAL e na EXTRA.
+const GUIAS = [
+  { id: 'JUDICIAL', nome: 'Judicial', num: 'PJE', cls: 'jud' },
+  { id: 'EXTRA', nome: 'Extrajudicial', num: 'SIMP', cls: 'ext' },
+  { id: 'OFICIOS', nome: 'Ofícios', num: 'Ofício', cls: 'ofi', soPlanilha: true, um: 'ofício', varios: 'ofícios' },
+  { id: 'ATAS_E_ATENDIMENTOS', nome: 'Atendimentos e atas', num: 'SIMP', cls: 'ata', soPlanilha: true, um: 'atendimento ou ata', varios: 'atendimentos e atas' },
+];
+const guiaPorId = (id) => GUIAS.find((g) => g.id === id) || GUIAS[0];
+/** As guias que aparecem: as que só vêm da planilha, só onde há a sincronização (a versão web). */
+const guiasVisiveis = () => GUIAS.filter((g) => !g.soPlanilha || !!window.SkiaSinc);
+const guiaAtual = () => { const g = guiaPorId(estado.ajustes.guia); return guiasVisiveis().includes(g) ? g : GUIAS[0]; };
+const RE_SIMP = /(?:^|\D)(\d{6}-\d{3})[\/_ ](\d{4})(?!\d)/;
+/** O número do SIMP num texto ("000123-005/2026"; no nome de arquivo, com "_" no lugar da barra). */
+const simpDe = (t) => { const m = String(t == null ? '' : t).match(RE_SIMP); return m ? m[1] + '/' + m[2] : ''; };
+/** A guia de um caso: a aba da planilha a que ele está ligado; sem ligação, a guia em que foi posto; senão, pelo número. */
+function guiaDoRec(rec) {
+  const a = rec && rec.planilha && rec.planilha.aba;
+  if (a) return GUIAS.some((g) => g.id === a) ? a : (a === 'ATENDIMENTOS' ? 'ATAS_E_ATENDIMENTOS' : 'JUDICIAL');
+  const g = campo(rec, 'guia');
+  if (g && GUIAS.some((x) => x.id === g)) return g;
+  return /^\d{6}-\d{3}\/\d{4}$/.test(String(campo(rec, 'pje') || '')) ? 'EXTRA' : 'JUDICIAL';
+}
+/** A guia de uma linha da fila: a do caso dela; antes de anonimizada, a guia em que os autos entraram. */
+function guiaDoItem(i) {
+  const mapa = (i.saida && i.saida.mapa) || i.mapaGuardado, rec = mapa ? recDoMapa(mapa) : null;
+  if (rec) return guiaDoRec(rec);
+  return i.guia && !guiaPorId(i.guia).soPlanilha ? guiaPorId(i.guia).id : 'JUDICIAL';
+}
+/** O número que a linha mostra: o do caso na mesa; antes disso, o do SIMP (Extrajudicial) ou o do processo (Judicial). */
+function numeroDaLinha(i, rec) {
+  if (rec && campo(rec, 'pje')) return String(campo(rec, 'pje'));
+  return guiaDoItem(i) === 'EXTRA' ? (simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo)) : numeroDoCaso(i.caso);
+}
+/** Quantos casos vivos há numa guia (o número ao lado do nome dela). */
+function contarGuia(id) {
+  const vistos = new Set();
+  for (const i of estado.fila) { if (i.lapide || guiaDoItem(i) !== id) continue; vistos.add((i.saida && i.saida.mapa) || 'i' + i.id); }
+  return vistos.size + casosSoNaPlanilha(id).length;
+}
+function irParaGuia(id) {
+  const g = guiaPorId(id);
+  if (!guiasVisiveis().includes(g) || guiaAtual().id === g.id) return;
+  estado.ajustes.guia = g.id; estado.sel = null; estado.filtro = 'todos'; estado.confirmar = null;
+  gravarAjustes().catch(() => {});
+  desenhar();
+}
+function desenharGuias() {
+  const nav = $('guias');
+  if (!nav) return;
+  const atual = guiaAtual().id, foco = document.activeElement && nav.contains(document.activeElement);
+  nav.innerHTML = guiasVisiveis().map((g) => { const n = contarGuia(g.id), sel = g.id === atual;
+    return '<button type="button" role="tab" class="guia g-' + g.cls + (sel ? ' ativa' : '') + '" data-guia="' + g.id + '" id="guia_' + g.cls + '" aria-selected="' + sel + '" aria-controls="fila_secao" tabindex="' + (sel ? 0 : -1) + '">' +
+      esc(g.nome) + '<span class="n">' + n + '</span></button>'; }).join('') +
+    (window.SkiaSinc && window.SkiaSinc.linkDaAba && window.SkiaSinc.linkDaAba(atual)
+      ? '<a class="guia-planilha" href="' + esc(window.SkiaSinc.linkDaAba(atual)) + '" target="_blank" rel="noopener" title="Abrir esta aba na planilha do Google">abrir na planilha ↗</a>' : '');
+  if (foco) { const b = nav.querySelector('.guia.ativa'); if (b) b.focus(); }
+}
+
 const BADGES = [['bom', 'Perfeita'], ['bom', 'Criativa'], ['bom', 'Olho de lupa'], ['bom', 'Obra-prima'],
   ['ruim', 'Desatenção'], ['ruim', 'Elefante na sala'], ['ruim', 'Caneta vermelha']];
 const mesa = { dispositivo: '', casos: {}, porMapa: {}, relogio: null };
@@ -294,10 +367,24 @@ function garantirRec(i) {
     mesa.porMapa[mapa] = rec.id; rec.local.mapa = mapa; rec.local.docs = [];
   }
   delete i.mapaGuardado;
+  const guiaI = i.guia && !guiaPorId(i.guia).soPlanilha ? guiaPorId(i.guia).id : '';   // a guia em que os autos entraram ('' nos casos de antes das guias)
+  const semAutos = (c) => !(c.local && c.local.mapa && mesa.porMapa[c.local.mapa]);
+  if (!rec && i.paraRec) {
+    // 12/12/2026: "＋ autos" num caso que só existia na planilha → os autos entram naquele caso, com ou sem o número no texto
+    const alvo = mesa.casos[i.paraRec];
+    if (alvo && alvo.planilha && semAutos(alvo) && !guiaPorId(guiaDoRec(alvo)).soPlanilha) {
+      rec = alvo;
+      rec.local = { mapa, docs: [] }; mesa.porMapa[mapa] = rec.id;
+      if (estado.selMapa === 'rec:' + rec.id) estado.selMapa = mapa;
+    }
+  }
+  delete i.paraRec;
+  const numeroI = guiaI === 'EXTRA' ? (simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo)) : numeroDoCaso(i.caso);
   if (!rec) {
     // 09/12/2026: o caso já está na mesa vindo da planilha (sem autos aqui) e é o mesmo número → os autos entram nele
-    const n = numeroDoCaso(i.caso);
-    const daPlanilha = n && Object.values(mesa.casos).filter((c) => c.planilha && !(c.local && c.local.mapa && mesa.porMapa[c.local.mapa]) && campo(c, 'pje') === n && !STATUS_INATIVOS.includes(campo(c, 'status')))
+    const n = numeroI;
+    const daPlanilha = n && Object.values(mesa.casos).filter((c) => c.planilha && semAutos(c) && campo(c, 'pje') === n && !STATUS_INATIVOS.includes(campo(c, 'status')) &&
+      !guiaPorId(guiaDoRec(c)).soPlanilha && (!guiaI || guiaDoRec(c) === guiaI))
       .sort((a, b) => String(b.planilha.idAto).localeCompare(String(a.planilha.idAto)))[0];
     if (daPlanilha) {
       rec = daPlanilha;
@@ -309,8 +396,8 @@ function garantirRec(i) {
     rec = { id: novoId(), criado: new Date().toISOString(), campos: {}, local: { mapa, docs: [] } };
     mesa.casos[rec.id] = rec; mesa.porMapa[mapa] = rec.id;
     porCampo(rec, 'status', 'A MINUTAR', 'Incognitus');
-    const n = numeroDoCaso(i.caso);
-    if (n) porCampo(rec, 'pje', n, 'Incognitus');
+    if (guiaI) porCampo(rec, 'guia', guiaI, 'Incognitus');
+    if (numeroI) porCampo(rec, 'pje', numeroI, 'Incognitus');
   }
   if (!rec.local.docs.some((d) => d.pdf === i.saida.pdf)) {
     rec.local.docs.push({ nome: i.nome, pdf: i.saida.pdf, original: i.caminho, confira: i.saida.confira || null });
@@ -435,6 +522,7 @@ function anotarMinutaNaMesa(mapa, m, c) {
 /** O que a sincronização com a planilha (web/sinc.js) usa da mesa. */
 window.SkiaMesa = {
   casos: () => mesa.casos, campo, porCampo, quemSou, STATUS: STATUS_GRAPHE,
+  guia: (rec) => guiaDoRec(rec),
   gravar: () => gravarMesa(),
   desenhar: () => desenhar(),
   /** um caso que só existe na planilha: entra na mesa sem autos */
@@ -448,9 +536,15 @@ window.SkiaMesa = {
   remover(id) { if (estado.selMapa === 'rec:' + id) estado.selMapa = null; delete mesa.casos[id]; gravarMesa(); },
 };
 /** Os casos que só existem na planilha (sem autos neste computador), ativos. */
-function casosSoNaPlanilha() {
+function casosSoNaPlanilha(guia) {
   return Object.values(mesa.casos).filter((c) => c && c.planilha && c.campos && !(c.local && c.local.mapa && mesa.porMapa[c.local.mapa]) &&
-    !STATUS_INATIVOS.includes(campo(c, 'status')) && !c.planilha.perdida);
+    !recInativo(c) && !c.planilha.perdida && (!guia || guiaDoRec(c) === guia));
+}
+/** O caso já não é trabalho: STATUS final; o ofício, também quando já foi enviado (como no Graphé). */
+function recInativo(rec) {
+  const s = String(campo(rec, 'status') || '');
+  if (STATUS_INATIVOS.includes(s)) return true;
+  return guiaDoRec(rec) === 'OFICIOS' && /\bENVIADO\b/i.test(s) && !/ENVIADO ASSESSORIA/i.test(s);
 }
 const dataBrCurta = (iso) => { const p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] : ''; };
 /** A cor do prazo, como na planilha: vencido ou até amanhã, vermelho; 2–3 dias, laranja; 4–7, amarelo. */
@@ -481,15 +575,23 @@ function celulaRetorno(mapa, rec) {
 
 const CORES_CASO = ['#8a5a2b', '#3f6b5a', '#6b4a7a', '#2f5d7c', '#8a3b3b', '#5b6b2f'];
 function corCaso(chave) { let h = 0; for (const ch of String(chave)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CORES_CASO[h % CORES_CASO.length]; }
+const CAB_OFICIOS = '<div class="ml cab"><span></span><span>Ofício</span><span>Status</span><span>Autor</span><span>Destinatário</span><span>SIMP</span><span>Assunto</span><span>Minuta</span><span></span></div>';
+const CAB_ATAS = '<div class="ml cab"><span></span><span>SIMP</span><span>Data</span><span>Hora</span><span>Atendido</span><span>Quem atendeu</span><span>Assunto</span><span>Minuta</span><span></span></div>';
 const CAB_MESA = '<div class="ml cab"><span><input type="checkbox" data-marcar-todos="1" title="Marcar todas as linhas" aria-label="Marcar todas"></span><span>PJE</span><span>Status</span><span>Autor</span><span>Prazo</span><span>Minuta</span><span>Template</span><span>Autos</span><span>Pasta do caso</span><span>Retorno</span><span></span></div>';
 function desenhar() {
   const f = $('fila');
   desenharMpa();
   acompanharMesa();
   desenharFiltros();
-  const visiveis = estado.fila.filter((i) => estado.filtro === 'todos' || grupoDo(i) === estado.filtro);
-  const soPl = ['todos', 'planilha'].includes(estado.filtro) ? casosSoNaPlanilha() : [];
-  f.innerHTML = (visiveis.length || soPl.length ? CAB_MESA : '') + visiveis.map((i) => {
+  desenharGuias();
+  const guia = guiaAtual(), daGuia = estado.fila.filter((i) => guiaDoItem(i) === guia.id);
+  const visiveis = daGuia.filter((i) => estado.filtro === 'todos' || grupoDo(i) === estado.filtro);
+  const soPl = ['todos', 'planilha'].includes(estado.filtro) ? casosSoNaPlanilha(guia.id) : [];
+  const cab = guia.id === 'OFICIOS' ? CAB_OFICIOS : guia.id === 'ATAS_E_ATENDIMENTOS' ? CAB_ATAS : CAB_MESA.replace('<span>PJE</span>', '<span>' + guia.num + '</span>');
+  const linhaSoPl = guia.id === 'OFICIOS' ? linhaDoOficio : guia.id === 'ATAS_E_ATENDIMENTOS' ? linhaDoAtendimento : linhaDaPlanilha;
+  f.className = 'mesa g-' + guia.cls;
+  $('barra_acoes').hidden = !!guia.soPlanilha;
+  f.innerHTML = (visiveis.length || soPl.length ? cab : '') + visiveis.map((i) => {
     if (i.lapide) return '<div class="ml item lapide"><span class="nome">' + esc(i.nome) + '</span><span class="tag ' + i.lapide + '">' + LAPIDES[i.lapide] +
       '</span><button class="ghost mini" data-desfazer="' + i.id + '">↩ Desfazer</button></div>';
     const trab = ['extraindo', 'ocr', 'anonimizando', 'rigoroso', 'gravando'].includes(i.etapa);
@@ -525,7 +627,7 @@ function desenhar() {
         '<button class="ghost mini" data-alertas="' + esc(mapa) + '">Ver</button></div>' : '') +
       (i.erro ? '<div class="msg-erro">' + esc(i.erro) + '</div>' : '') +
       painelDoCard(i) + '</div>';
-    const numero = numeroDoCaso(c) || (rec && campo(rec, 'pje'));
+    const numero = numeroDaLinha(i, rec);
     const pje = '<span class="c-pje" title="' + esc(i.nome) + '">' + (numero ? '<span class="num' + (pronto ? ' anon' : '') + '">' + esc(numero) + '</span>' : '<span class="arq">' + esc(i.nome) + '</span>') + '</span>';
     const caixa = '<span><input type="checkbox" data-marcar="' + i.id + '"' + (estado.marcados.has(i.id) ? ' checked' : '') + ' aria-label="Marcar esta linha"></span>';
     const attrs = ' data-id="' + i.id + '"' + (mapa ? ' data-mapa-caso="' + esc(mapa) + '"' : '') + (varios ? ' style="--cor-caso:' + corCaso(c.chave) + '"' : '');
@@ -554,15 +656,17 @@ function desenhar() {
       '<span>' + linkBt('data-ver="' + esc(i.saida.pdf) + '" data-rotulo="anonimizado"', 'PDF', 'Abrir o PDF anonimizado dos autos') + '</span>' +
       '<span>' + linkBt('data-revelar="' + esc(i.saida.pdf) + '"', 'abrir', 'Mostrar a pasta do caso') + '</span>' +
       '<span>' + celulaRetorno(mapa, rec) + '</span>' + fechar + '</div>' + faixa;
-  }).join('') + soPl.map(linhaDaPlanilha).join('');
-  $('vazio').hidden = estado.fila.length > 0 || soPl.length > 0;
-  const vivos = estado.fila.filter((i) => !i.lapide), lapides = estado.fila.length - vivos.length;
+  }).join('') + soPl.map(linhaSoPl).join('');
+  $('vazio').hidden = daGuia.length > 0 || soPl.length > 0;
+  $('vazio').innerHTML = textoVazio(guia);
+  const vivos = daGuia.filter((i) => !i.lapide), lapides = daGuia.length - vivos.length;
   const prontos = vivos.filter((i) => i.etapa === 'pronto').length, erros = vivos.filter((i) => i.etapa === 'erro').length;
   const pendentes = vivos.filter((i) => i.etapa === 'fila' || i.etapa === 'refazer').length;
   const casos = new Set(vivos.filter((i) => i.saida && i.saida.mapa).map((i) => i.saida.mapa));
   const corrigir = [...casos].filter((mp) => /PARA PROMOTOR CORRIGIR/.test(campo(recDoMapa(mp), 'status'))).length;
   const paraIa = [...casos].filter((mp) => devolvidoAIa(recDoMapa(mp))).length;
-  $('resumo').textContent = vivos.length ? casos.size + ' caso(s)' + (pendentes ? ' · ' + pendentes + ' a anonimizar' : '') + (corrigir ? ' · ' + corrigir + ' para corrigir' : '') +
+  if (guia.soPlanilha) $('resumo').textContent = soPl.length ? soPl.length + ' ' + (soPl.length === 1 ? guia.um : guia.varios) + ' · só leitura (vêm da planilha)' : '';
+  else $('resumo').textContent = vivos.length ? casos.size + ' caso(s)' + (pendentes ? ' · ' + pendentes + ' a anonimizar' : '') + (corrigir ? ' · ' + corrigir + ' para corrigir' : '') +
     (paraIa ? ' · ' + paraIa + ' devolvido(s) à IA' : '') + (erros ? ' · ' + erros + ' erro(s)' : '') : '';
   $('bt_parar').hidden = !estado.rodando;
   $('bt_limpar').hidden = !prontos && !lapides;
@@ -588,11 +692,42 @@ function linhaDaPlanilha(rec) {
     '<span><button type="button" class="lk" data-mais-autos="1" title="Anonimizar aqui os autos deste caso: escolha o PDF; o caso é achado pelo número">＋ autos</button></span><span></span></div>';
 }
 
+/** A linha de um ofício da planilha (aba OFICIOS do Graphé): só leitura. */
+function linhaDoOficio(rec) {
+  const chave = 'rec:' + rec.id, s = campo(rec, 'status') || '—', num = String(campo(rec, 'pje') || '—') + (campo(rec, 'ano') ? '/' + campo(rec, 'ano') : '');
+  const cel = (k) => '<span class="corta" title="' + esc(campo(rec, k)) + '">' + (esc(campo(rec, k)) || TRACO) + '</span>';
+  return '<div class="ml item so-planilha' + (estado.selMapa === chave ? ' sel' : '') + '" data-rec-caso="' + esc(chave) + '"><span></span>' +
+    '<span class="c-pje"><span class="num">' + esc(num) + '</span></span>' +
+    '<span><span class="st ' + corStatus(s) + '">' + esc(s) + '</span></span>' + cel('autor') + cel('destinatario') + cel('simp') + cel('assunto') +
+    '<span>' + linkFora(campo(rec, 'linkMinuta'), 'abrir', 'Abrir o ofício (Google Docs)') + '</span><span></span></div>';
+}
+/** A linha de um atendimento ou de uma ata (aba ATAS_E_ATENDIMENTOS do Graphé): só leitura. */
+function linhaDoAtendimento(rec) {
+  const chave = 'rec:' + rec.id, simp = String(campo(rec, 'pje') || '—'), deve = /CADASTRAR/i.test(simp);
+  const cel = (k) => '<span class="corta" title="' + esc(campo(rec, k)) + '">' + (esc(campo(rec, k)) || TRACO) + '</span>';
+  return '<div class="ml item so-planilha' + (estado.selMapa === chave ? ' sel' : '') + '" data-rec-caso="' + esc(chave) + '"><span></span>' +
+    '<span class="c-pje"' + (deve ? ' title="Ainda falta cadastrar no SIMP"' : '') + '><span class="num' + (deve ? ' deve' : '') + '">' + esc(simp) + '</span></span>' +
+    '<span>' + (dataBrCurta(campo(rec, 'dataAtendimento')) || TRACO) + '</span><span>' + (esc(campo(rec, 'hora')) || TRACO) + '</span>' +
+    cel('atendido') + cel('autor') + cel('assunto') +
+    '<span>' + linkFora(campo(rec, 'linkMinuta'), 'abrir', 'Abrir a minuta (Google Docs)') + '</span><span></span></div>';
+}
+/** O que a guia vazia diz: como pôr autos (Judicial, Extrajudicial) ou de onde vêm as linhas (Ofícios, Atendimentos e atas). */
+function textoVazio(guia) {
+  if (!guia.soPlanilha) return 'Nenhum caso na guia <b>' + esc(guia.nome) + '</b>. Use <b>+ Arquivos</b> ou <b>+ Pasta</b>, ou arraste os autos para a janela.';
+  const S = window.SkiaSinc;
+  if (!S || !S.ligada()) return 'A guia <b>' + esc(guia.nome) + '</b> mostra as linhas da aba ' + guia.id + ' da planilha do Graphé. Ligue a planilha no botão <b>Planilha</b>, acima.';
+  if (!S.abas().includes(guia.id)) return 'A planilha ligada não tem a aba <b>' + guia.id + '</b>.';
+  if (S.situacao() === 'pausado') return 'Clique em <b>Planilha · reconectar</b>, acima, para ler a aba ' + guia.id + '.';
+  return guia.id === 'OFICIOS' ? 'Nenhum ofício pendente na planilha (os já enviados ficam de fora).'
+    : 'Nenhum atendimento ou ata dos últimos 30 dias, nem à espera de cadastro no SIMP.';
+}
+
 // ── a barra de ações (18/11/2026, pedido do usuário: "você seleciona a linha ou as linhas e aplica uma função nelas":
 // anonimizar, desanonimizar, gerar, refazer e corrigir a minuta) ────────────────────────────────────────────────────
 const temMinuta = (mapa) => { const m = estado.mpa[mapa], rec = recDoMapa(mapa); return !!((m && m.etapa === 'pronto' && m.minuta) || (rec && rec.local.minutaReal)); };
 function marcadosDaMesa() {
-  const itens = estado.fila.filter((i) => estado.marcados.has(i.id) && !i.lapide);
+  const guia = guiaAtual().id;   // 12/12/2026: só as linhas da guia aberta (o que está marcado em outra guia espera lá)
+  const itens = estado.fila.filter((i) => estado.marcados.has(i.id) && !i.lapide && guiaDoItem(i) === guia);
   const pendentes = itens.filter((i) => i.etapa === 'fila' || i.etapa === 'refazer');
   const casos = [...new Set(itens.filter((i) => i.etapa === 'pronto' && i.saida && i.saida.mapa).map((i) => i.saida.mapa))];
   return { itens, pendentes, casos };
@@ -601,7 +736,7 @@ function marcadosDaMesa() {
 function alvosDaAcao(qual) {
   if (qual === 'devolvidos') {   // 12/12/2026: todos os casos devolvidos para a IA, marcados ou não, com o recado escrito
     const vistos = new Set();
-    return estado.fila.filter((i) => !i.lapide && i.etapa === 'pronto' && i.saida && i.saida.mapa).map((i) => i.saida.mapa)
+    return estado.fila.filter((i) => !i.lapide && i.etapa === 'pronto' && i.saida && i.saida.mapa && guiaDoItem(i) === guiaAtual().id).map((i) => i.saida.mapa)
       .filter((mp) => { if (vistos.has(mp)) return false; vistos.add(mp); const r = recDoMapa(mp);
         return devolvidoAIa(r) && !!String(campo(r, 'feedbackIa') || '').trim() && !casoTrabalhando(mp); });
   }
@@ -612,9 +747,11 @@ function alvosDaAcao(qual) {
   // 12/12/2026: um caso só, sem minuta do 🧠, também se corrige — com a minuta da equipe ou de outra IA (a janela pede o arquivo, o link ou o texto)
   return comMinuta.length || livres.length !== 1 ? comMinuta : livres;
 }
+/** As linhas da guia aberta que ainda não foram anonimizadas. */
+const pendentesDaGuia = () => estado.fila.filter((i) => !i.lapide && (i.etapa === 'fila' || i.etapa === 'refazer') && guiaDoItem(i) === guiaAtual().id);
 function desenharAcoes() {
   for (const id of [...estado.marcados]) if (!estado.fila.some((i) => i.id === id && !i.lapide)) estado.marcados.delete(id);
-  const mk = marcadosDaMesa(), todasPend = estado.fila.filter((i) => !i.lapide && (i.etapa === 'fila' || i.etapa === 'refazer')).length;
+  const mk = marcadosDaMesa(), todasPend = pendentesDaGuia().length;
   const guardados = mk.casos.filter((mp) => !estado.autosAnon[mp] && !casoTrabalhando(mp)).length;   // casos de outro dia: anonimizar de novo
   const n = mk.itens.length ? mk.pendentes.length + guardados : todasPend, lote = estado.lote;
   $('sel_n').textContent = lote ? 'Lote: ' + lote.feitos + ' de ' + lote.total + (lote.erros ? ' · ' + lote.erros + ' com erro' : '') + (lote.parar ? ' · parando depois deste' : '')
@@ -693,9 +830,9 @@ function casosDaMesa() {
     if (i.lapide || i.etapa !== 'pronto' || !mapa || vistos.has(mapa)) continue;
     vistos.add(mapa);
     const rec = recDoMapa(mapa);
-    if (rec) out.push({ i, mapa, rec });
+    if (rec && guiaDoRec(rec) === guiaAtual().id) out.push({ i, mapa, rec });
   }
-  for (const rec of casosSoNaPlanilha()) out.push({ i: null, mapa: 'rec:' + rec.id, rec });
+  for (const rec of casosSoNaPlanilha(guiaAtual().id)) out.push({ i: null, mapa: 'rec:' + rec.id, rec });
   const peso = (x) => (STATUS_INATIVOS.includes(campo(x.rec, 'status')) ? 2 : /PARA PROMOTOR CORRIGIR/.test(campo(x.rec, 'status')) ? 0 : 1);
   return out.sort((a, b) => peso(a) - peso(b));
 }
@@ -711,9 +848,10 @@ function desenharPainel() {
   if (!casos.some((x) => x.mapa === estado.selMapa)) estado.selMapa = casos.length ? casos[0].mapa : null;
   const cartao = (x) => {
     const { i, mapa, rec } = x, s = campo(rec, 'status') || 'A MINUTAR', sel = mapa === estado.selMapa;
-    const numero = campo(rec, 'pje') || (i ? numeroDoCaso(i.caso) : ''), bd = campo(rec, 'badges') || [], prazo = campo(rec, 'prazo'), urg = campo(rec, 'urgencia');
-    const aba = (rec.planilha && rec.planilha.aba) || 'JUDICIAL';
-    const topo = '<div class="l1"><span class="aba">' + esc(aba) + '</span>' + (numero ? '<span class="num' + (i ? ' anon' : '') + '">' + esc(numero) + '</span>' : '<span class="arq">' + esc(i ? i.nome : '—') + '</span>') +
+    const gRec = guiaPorId(guiaDoRec(rec));
+    if (gRec.soPlanilha) return cartaoLeitura(x, gRec, sel);
+    const numero = campo(rec, 'pje') || (i ? numeroDaLinha(i, rec) : ''), bd = campo(rec, 'badges') || [], prazo = campo(rec, 'prazo'), urg = campo(rec, 'urgencia');
+    const topo = '<div class="l1"><span class="aba g-' + gRec.cls + '">' + esc(gRec.nome) + '</span>' + (numero ? '<span class="num' + (i ? ' anon' : '') + '">' + esc(numero) + '</span>' : '<span class="arq">' + esc(i ? i.nome : '—') + '</span>') +
       (urg ? '<span class="urg">' + esc(urg) + '</span>' : '') + '</div>';
     if (!sel) {
       return '<div class="pc" data-pnl-sel="' + esc(mapa) + '">' + topo + '<div class="l3"><span class="st ' + corStatus(s) + '">' + esc(s) + '</span>' +
@@ -723,7 +861,11 @@ function desenharPainel() {
     const txt = (k, rot, ph) => '<label class="cp"><span>' + rot + '</span><input type="text" data-campo="' + k + '" value="' + esc(campo(rec, k)) + '" placeholder="' + (ph || '') + '" spellcheck="false"></label>';
     const m = estado.mpa[mapa], temMinuta = (m && m.etapa === 'pronto' && m.minuta) || rec.local.minutaReal, t = campo(rec, 'template');
     const ap = Math.max(rodadaDoCaso(mapa).length, campo(rec, 'aprendizado') || 0);
-    return '<div class="pc aberto" data-pnl-caso="' + esc(mapa) + '">' + topo +
+    // 12/12/2026: o caso que ainda não está na planilha pode trocar de guia e ter o número escrito à mão (ligado, a planilha manda)
+    const solto = !rec.planilha ? '<div class="par">' + txt('pje', 'Número (' + gRec.num + ')', gRec.id === 'EXTRA' ? '000000-000/0000' : '0000000-00.0000.0.00.0000') +
+      '<label class="cp"><span>Guia</span><select data-campo="guia" title="Mover este caso para outra guia">' + GUIAS.filter((g) => !g.soPlanilha)
+        .map((g) => '<option value="' + g.id + '"' + (g.id === gRec.id ? ' selected' : '') + '>' + esc(g.nome) + '</option>').join('') + '</select></label></div>' : '';
+    return '<div class="pc aberto" data-pnl-caso="' + esc(mapa) + '">' + topo + solto +
       txt('requerido', 'Requerido', 'a parte do caso') + txt('proximoAto', 'Próximo ato', 'o ato a produzir') +
       '<div class="par">' + txt('autor', 'Autor da minuta', 'quem redigiu') +
         '<label class="cp"><span>Prazo</span><input type="date" data-campo="prazo" value="' + esc(prazo) + '"></label></div>' +
@@ -754,8 +896,39 @@ function desenharPainel() {
       (campo(rec, 'modeloIa') || campo(rec, 'dataMinuta') ? '<div class="rodape-pc">' + esc([campo(rec, 'modeloIa'), campo(rec, 'dataMinuta') ? 'minuta de ' + dataBrCurta(campo(rec, 'dataMinuta')) : ''].filter(Boolean).join(' · ')) + '</div>' : '') +
       '</div>';
   };
-  p.innerHTML = '<div class="ph"><span>Casos em sequência · ' + casos.length + '</span><button type="button" class="fechar" data-pnl-fechar="1" aria-label="Fechar o painel">✕</button></div>' +
-    (casos.length ? casos.map(cartao).join('') : '<div class="pc vz">Os casos anonimizados aparecem aqui, um depois do outro.</div>');
+  const gP = guiaAtual();
+  p.innerHTML = '<div class="ph"><span>' + (gP.soPlanilha ? esc(gP.nome) : 'Casos em sequência') + ' · ' + casos.length + '</span><button type="button" class="fechar" data-pnl-fechar="1" aria-label="Fechar o painel">✕</button></div>' +
+    (casos.length ? casos.map(cartao).join('') : '<div class="pc vz">' + (gP.soPlanilha ? 'As linhas da aba ' + gP.id + ' da planilha aparecem aqui.' : 'Os casos anonimizados aparecem aqui, um depois do outro.') + '</div>');
+}
+/** O cartão de um ofício, de um atendimento ou de uma ata: o que a planilha tem, só para ler, e os links. */
+function cartaoLeitura(x, g, sel) {
+  const { mapa, rec } = x, ofi = g.id === 'OFICIOS', s = campo(rec, 'status');
+  const num = String(campo(rec, 'pje') || '—') + (ofi && campo(rec, 'ano') ? '/' + campo(rec, 'ano') : '');
+  const topo = '<div class="l1"><span class="aba g-' + g.cls + '">' + esc(g.nome) + '</span><span class="num">' + esc(num) + '</span></div>';
+  const resumo = ofi ? [campo(rec, 'destinatario'), campo(rec, 'assunto')] : [campo(rec, 'atendido'), campo(rec, 'assunto')];
+  if (!sel) {
+    return '<div class="pc" data-pnl-sel="' + esc(mapa) + '">' + topo + '<div class="l3">' + (s ? '<span class="st ' + corStatus(s) + '">' + esc(s) + '</span>' : '') +
+      (!ofi && campo(rec, 'dataAtendimento') ? '<span>' + dataBrCurta(campo(rec, 'dataAtendimento')) + (campo(rec, 'hora') ? ' · ' + esc(campo(rec, 'hora')) : '') + '</span>' : '') + '</div>' +
+      (resumo.some(Boolean) ? '<div class="corta">' + esc(resumo.filter(Boolean).join(' · ')) + '</div>' : '') + '</div>';
+  }
+  const li = (rot, v) => (v ? '<div class="cp ler"><span>' + rot + '</span><div>' + esc(v) + '</div></div>' : '');
+  const t = campo(rec, 'template'), link = window.SkiaSinc && window.SkiaSinc.linkDaAba ? window.SkiaSinc.linkDaAba(g.id) : '';
+  return '<div class="pc aberto" data-pnl-caso="' + esc(mapa) + '">' + topo +
+    (ofi ? li('Status', s) + li('Destinatário', campo(rec, 'destinatario')) + li('Assunto', campo(rec, 'assunto')) + li('SIMP', campo(rec, 'simp')) + li('Autor da minuta', campo(rec, 'autor')) +
+        li('Data da minuta', dataBrCurta(campo(rec, 'dataMinuta')))
+      : li('Atendido', campo(rec, 'atendido')) + li('Data e hora', [dataBrCurta(campo(rec, 'dataAtendimento')), campo(rec, 'hora')].filter(Boolean).join(' · ')) +
+        li('Assunto', campo(rec, 'assunto')) + li('Quem atendeu', campo(rec, 'autor')) + li('Outras informações', campo(rec, 'obs'))) +
+    li('Template', t && t.nome) +
+    '<div class="acoes">' + (/^https:\/\//.test(String(campo(rec, 'linkMinuta') || '')) ? '<a class="ac min" href="' + esc(campo(rec, 'linkMinuta')) + '" target="_blank" rel="noopener">📝 ' + (ofi ? 'Ofício' : 'Minuta') + '</a>' : '') +
+      (link ? '<a class="ac pas" href="' + esc(link) + '" target="_blank" rel="noopener">Abrir na planilha</a>' : '') + '</div>' +
+    '<div class="rodape-pc">Só leitura: esta guia mostra o que está na planilha. Para mudar, use a planilha do Graphé.</div>' +
+    '<button type="button" class="pular" data-pnl-pular="1">⏭️ Próximo</button></div>';
+}
+/** "＋ autos" de um caso que só existe na planilha: os arquivos escolhidos entram naquele caso (e na guia dele). */
+function autosParaOCaso(el) {
+  const dono = el.closest('[data-rec-caso], [data-pnl-caso]'), chave = dono ? (dono.dataset.recCaso || dono.dataset.pnlCaso || '') : '';
+  estado.autosPara = chave.startsWith('rec:') ? chave.slice(4) : null;
+  $('bt_pdfs').click();
 }
 function mudarNoPainel(el) {
   const caso = el.closest('[data-pnl-caso]'), rec = caso && recDoMapa(caso.dataset.pnlCaso);
@@ -3400,9 +3573,11 @@ function ligar() {
   $('bt_salvar_txt').onclick = salvarTxt;
   $('bt_reid_limpar').onclick = () => { estado.reid.texto = null; estado.reid.itens = []; desenharReid(); };
   $('reid_lista').onclick = (ev) => { const b = ev.target.closest('[data-revelar]'); if (b) invoke('revelar', { caminho: b.dataset.revelar }); };
-  $('bt_pdfs').onclick = async () => {
+  $('bt_pdfs').onclick = async (ev) => {
+    if (ev && ev.isTrusted) estado.autosPara = null;   // o clique de quem usa não é o "＋ autos" de um caso
     const r = await T.dialog.open({ multiple: true, directory: false, filters: [{ name: 'PDF, Word ou texto', extensions: ['pdf', 'PDF', 'docx', 'DOCX', 'txt', 'TXT'] }] });
-    if (r) await adicionar(Array.isArray(r) ? r : [r]);
+    const alvo = estado.autosPara || null; estado.autosPara = null;
+    if (r) await adicionar(Array.isArray(r) ? r : [r], alvo);
   };
   $('bt_pasta').onclick = async () => {
     const r = await T.dialog.open({ directory: true, multiple: false });
@@ -3465,7 +3640,7 @@ function ligar() {
   $('bt_rodar').onclick = () => {
     const p = marcadosDaMesa(), guardados = p.casos.filter((mp) => !estado.autosAnon[mp] && !casoTrabalhando(mp));
     const ids = p.pendentes.map((i) => i.id).concat(guardados.flatMap(devolverAFila));   // os casos guardados marcados são anonimizados de novo
-    estado.soEstes = p.itens.length ? new Set(ids) : null;
+    estado.soEstes = new Set(p.itens.length ? ids : pendentesDaGuia().map((i) => i.id));   // sem nenhuma marcada: as que faltam na guia aberta
     rodar();
   };
   $('bt_lote_ir').onclick = rodarLote;
@@ -3487,9 +3662,20 @@ function ligar() {
     desenhar();
   });
   $('bt_parar').onclick = () => { estado.parar = true; $('bt_parar').textContent = 'Parando depois deste…'; };
+  // as guias (12/12/2026): o clique troca; ← → Home End andam entre elas, como num conjunto de abas
+  $('guias').onclick = (ev) => { const b = ev.target.closest('[data-guia]'); if (b) irParaGuia(b.dataset.guia); };
+  $('guias').onkeydown = (ev) => {
+    const gs = guiasVisiveis(), k = gs.indexOf(guiaAtual());
+    const para = ev.key === 'ArrowRight' ? (k + 1) % gs.length : ev.key === 'ArrowLeft' ? (k + gs.length - 1) % gs.length : ev.key === 'Home' ? 0 : ev.key === 'End' ? gs.length - 1 : -1;
+    if (para < 0) return;
+    ev.preventDefault();
+    irParaGuia(gs[para].id);
+    const b = $('guias').querySelector('.guia.ativa'); if (b) b.focus();
+  };
   $('filtros').onclick = (ev) => { const b = ev.target.closest('[data-filtro]'); if (b) { estado.filtro = b.dataset.filtro; desenhar(); } };
   // 🧹 Limpar prontos: recolhe as lápides e os cards prontos cujo caso não tem nada andando (o 🧠, uma reidentificação)
-  $('bt_limpar').onclick = () => { estado.fila = estado.fila.filter((i) => !i.lapide && !(i.etapa === 'pronto' && !(i.saida && casoTrabalhando(i.saida.mapa)))); desenhar(); };
+  $('bt_limpar').onclick = () => { const g = guiaAtual().id;   // só a guia aberta
+    estado.fila = estado.fila.filter((i) => guiaDoItem(i) !== g || (!i.lapide && !(i.etapa === 'pronto' && !(i.saida && casoTrabalhando(i.saida.mapa))))); desenhar(); };
   $('fila').onclick = (ev) => {
     const fx = ev.target.closest('[data-fechar]');
     if (fx) { fecharCard(+fx.dataset.fechar); return; }
@@ -3523,7 +3709,7 @@ function ligar() {
     if (mi) abrirMinutaDoCaso(mi.dataset.minuta);
     const tp = ev.target.closest('[data-template]');
     if (tp) invoke('abrir_modelo', { alvo: tp.dataset.template }).catch((e) => avisar(String((e && e.message) || e)));
-    if (ev.target.closest('[data-mais-autos]')) { $('bt_pdfs').click(); return; }
+    if (ev.target.closest('[data-mais-autos]')) { autosParaOCaso(ev.target); return; }
     const lp = ev.target.closest('[data-rec-caso]');
     if (lp && !ev.target.closest('a, button')) { estado.ajustes.painelAberto = true; estado.selMapa = lp.dataset.recCaso; desenhar(); return; }
     const pn = ev.target.closest('[data-painel]');

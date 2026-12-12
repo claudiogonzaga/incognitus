@@ -199,5 +199,47 @@ async function t(nome, fn) { try { await fn(); ok++; } catch (e) { console.error
     assert.ok(est.relatorio.EXTRA.semId); assert.match(est.relatorio.EXTRA.msg, /ID_ATO/);
   });
 
+  // 12/12/2026 — as guias da Mesa: OFICIOS e ATAS_E_ATENDIMENTOS entram na ligação que já existia, e só descem
+  await t('guias: a ligação antiga ganha as abas dos ofícios e dos atendimentos; elas só descem', async () => {
+    const serial = (dias) => Math.floor(Date.now() / 86400000) + 25569 - dias;   // a data de hoje menos `dias`, em número de série
+    P.abas.OFICIOS = { sheetId: 44, grid: [['NUMERO_OFICIO', 'ANO', 'STATUS', 'AUTOR_MINUTA', 'DESTINATARIO', 'SIMP', 'ASSUNTO', 'LINK_MINUTA', 'ID_ATO'],
+      [101, 2026, 'PARA PROMOTOR CORRIGIR', 'ANA', 'Secretaria Fictícia', '000111-005/2026', 'requisição de documentos', 'https://docs.google.com/document/d/of101/edit', '101-2026_12_10_09_00_00'],
+      [100, 2026, 'ENVIADO', 'BIA', 'Delegacia Fictícia', '', 'cópia de inquérito', '', '100-2026_12_09_09_00_00']] };
+    P.abas.ATAS_E_ATENDIMENTOS = { sheetId: 55, grid: [['SIMP', 'DATA_ATENDIMENTO', 'HORA', 'ATENDIDO', 'AUTOR_MINUTA', 'ASSUNTO', 'LINK_MINUTA', 'ID_ATO'],
+      ['A CADASTRAR', serial(2), 0.375, 'Pessoa Fictícia Um', 'ANA', 'pensão', '', 'at-1-2026_12_10_09_00_00'],
+      ['000222-005/2026', serial(90), 0.5, 'Pessoa Fictícia Dois', 'BIA', 'vaga em creche', '', 'at-2-2026_09_10_09_00_00'],
+      ['A CADASTRAR', serial(1), 0.6, '', '', '', '', 'at-3-2026_12_11_09_00_00']] };
+    P.versao++;
+    const antes = diario().length;
+    await S._ciclo(true);
+    assert.deepEqual(Array.from(est.lig.abas), ['JUDICIAL', 'EXTRA', 'OFICIOS', 'ATAS_E_ATENDIMENTOS']);
+    assert.ok(est.relatorio.OFICIOS.ok && est.relatorio.ATAS_E_ATENDIMENTOS.ok, est.relatorio.OFICIOS.msg + ' / ' + est.relatorio.ATAS_E_ATENDIMENTOS.msg);
+    const of = recDoId('101-2026_12_10_09_00_00'), at = recDoId('at-1-2026_12_10_09_00_00');
+    assert.ok(of && of.planilha.aba === 'OFICIOS'); assert.equal(campo(of, 'pje'), '101'); assert.equal(campo(of, 'ano'), '2026');
+    assert.equal(campo(of, 'destinatario'), 'Secretaria Fictícia'); assert.equal(campo(of, 'simp'), '000111-005/2026');
+    assert.ok(!recDoId('100-2026_12_09_09_00_00'), 'o ofício já enviado fica de fora');
+    assert.ok(at && at.planilha.aba === 'ATAS_E_ATENDIMENTOS'); assert.equal(campo(at, 'hora'), '09:00'); assert.equal(campo(at, 'atendido'), 'Pessoa Fictícia Um');
+    assert.ok(!recDoId('at-2-2026_09_10_09_00_00'), 'o atendimento antigo e já cadastrado fica de fora');
+    assert.ok(!recDoId('at-3-2026_12_11_09_00_00'), 'a linha sem atendido fica de fora');
+    assert.match(S.linkDaAba('OFICIOS'), /#gid=44$/); assert.equal(S.linkDaAba('NAO_EXISTE'), '');
+    // mexer na mesa não escreve nessas abas: a planilha desce de novo, e o diário não cresce
+    mesa.porCampo(of, 'status', 'CORRIGIDO PELO PROMOTOR (ENVIAR)'); mesa.porCampo(at, 'assunto', 'mexido na mesa');
+    await S._ciclo(true);
+    assert.equal(P.abas.OFICIOS.grid[1][2], 'PARA PROMOTOR CORRIGIR'); assert.equal(P.abas.ATAS_E_ATENDIMENTOS.grid[1][5], 'pensão');
+    assert.equal(campo(of, 'status'), 'PARA PROMOTOR CORRIGIR'); assert.equal(campo(at, 'assunto'), 'pensão');
+    assert.equal(diario().length, antes, 'nenhuma linha nova no diário');
+    // o ofício enviado sai da mesa
+    P.abas.OFICIOS.grid[1][2] = 'ENVIADO'; P.versao++;
+    await S._ciclo(true);
+    assert.ok(!recDoId('101-2026_12_10_09_00_00'), 'enviado na planilha → sai da mesa');
+    // um caso local com número do SIMP vai para a EXTRA, nunca para a aba dos ofícios
+    P.abas.EXTRA.grid[0] = ['SIMP', 'STATUS', 'ID_ATO']; P.versao++;
+    const e = { id: 'local3', campos: { pje: { v: '000333-005/2026' }, status: { v: 'A MINUTAR' } }, local: { mapa: '/m3', docs: [{}] } };
+    casos.local3 = e;
+    await S._ciclo(true);
+    assert.equal(await S._porNaPlanilha([e]), 1);
+    assert.equal(e.planilha.aba, 'EXTRA'); assert.equal(P.abas.EXTRA.grid[1][0], '000333-005/2026');
+  });
+
   console.log('transporte: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : '') + ' · ' + chamadas.length + ' chamadas à API de mentira');
 })();

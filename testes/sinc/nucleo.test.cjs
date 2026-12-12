@@ -104,4 +104,47 @@ t('letra e link', () => {
   assert.equal(N.idDaPlanilha('https://docs.google.com/spreadsheets/d/1Abc_defGHIjklMNOpqrSTUvwxYZ0123456789/edit#gid=0'), '1Abc_defGHIjklMNOpqrSTUvwxYZ0123456789');
   assert.equal(N.idDaPlanilha('https://docs.google.com/document/d/1abc/edit'), null);
 });
+// 12/12/2026 — as guias da Mesa: as abas OFICIOS e ATAS_E_ATENDIMENTOS do Graphé (só leitura)
+t('tipo da aba pelo nome', () => {
+  assert.equal(N.tipoDaAba('JUDICIAL'), 'padrao'); assert.equal(N.tipoDaAba('EXTRA'), 'padrao'); assert.equal(N.tipoDaAba('CASOS'), 'padrao');
+  assert.equal(N.tipoDaAba('OFICIOS'), 'oficios'); assert.equal(N.tipoDaAba('ATAS_E_ATENDIMENTOS'), 'atas'); assert.equal(N.tipoDaAba('ATENDIMENTOS'), 'atas');
+});
+t('contrato dos ofícios: NUMERO_OFICIO + STATUS + ID_ATO; o SIMP é só uma coluna', () => {
+  const r = N.validarContrato(['NUMERO_OFICIO', 'ANO', 'STATUS', 'AUTOR_MINUTA', 'DESTINATARIO', 'SIMP', 'ASSUNTO', 'LINK_MINUTA', 'TEMPLATE', 'FEEDBACK', 'ID_ATO'], 'oficios');
+  assert.ok(r.ok, r.msg); assert.equal(r.ident, 'NUMERO_OFICIO'); assert.equal(r.tipo, 'oficios'); assert.match(r.msg, /só lê/);
+  const defs = N.camposDaAba(r);
+  assert.deepEqual(defs.map((d) => d.campo), ['pje', 'ano', 'status', 'autor', 'destinatario', 'simp', 'assunto', 'linkMinuta', 'template']);
+  assert.ok(defs.every((d) => d.sentido === '←'), 'nada sobe para a aba OFICIOS');
+  assert.equal(defs.find((d) => d.campo === 'pje').coluna, 'NUMERO_OFICIO');
+  assert.ok(!N.validarContrato(['SIMP', 'STATUS', 'ID_ATO'], 'oficios').ok, 'sem o NUMERO_OFICIO não é a aba dos ofícios');
+});
+t('contrato das atas e atendimentos: SIMP + ID_ATO, sem STATUS', () => {
+  const r = N.validarContrato(['SIMP', 'DATA_ATENDIMENTO', 'HORA', 'ATENDIDO', 'AUTOR_MINUTA', 'ASSUNTO', 'LINK_MINUTA', 'TEMPLATE', 'OUTRAS_INFORMACOES', 'COMPLEXIDADE', 'ID_ATO'], 'atas');
+  assert.ok(r.ok, r.msg); assert.equal(r.ident, 'SIMP'); assert.equal(r.tipo, 'atas');
+  const defs = N.camposDaAba(r);
+  assert.ok(defs.every((d) => d.sentido === '←'));
+  const v = N.valoresDaLinha(defs, ['A CADASTRAR', 46368, 0.604166667, 'Pessoa Fictícia', 'ANA', 'pensão', '', '', '', '', 'id']);
+  const j = N.juntarLinha(defs, {}, v, undefined);
+  const m = Object.fromEntries(j.paraMesa.map((x) => [x.campo, x.valor]));
+  assert.equal(m.dataAtendimento, '2026-12-12'); assert.equal(m.hora, '14:30'); assert.equal(m.atendido, 'Pessoa Fictícia'); assert.equal(m.pje, 'A CADASTRAR');
+  assert.equal(j.paraPlanilha.length, 0);
+  // o que a mesa tiver de diferente nunca sobe: a planilha desce de novo
+  const j2 = N.juntarLinha(defs, { assunto: 'mexido aqui' }, v, j.espelho);
+  assert.equal(j2.paraPlanilha.length, 0); assert.equal(j2.paraMesa.find((x) => x.campo === 'assunto').valor, 'pensão');
+  assert.ok(N.validarContrato(['PJE', 'STATUS', 'ID_ATO']).ok && N.validarContrato(['PJE', 'STATUS', 'ID_ATO']).tipo === 'padrao', 'sem tipo, o contrato de sempre');
+});
+t('a hora da planilha', () => {
+  assert.equal(N.horaTexto(0.5), '12:00'); assert.equal(N.horaTexto(46368.375), '09:00'); assert.equal(N.horaTexto('9:05'), '09:05');
+  assert.equal(N.horaTexto('14h30'), '14:30'); assert.equal(N.horaTexto(''), ''); assert.equal(N.horaTexto('de tarde'), 'de tarde');
+});
+t('o que ainda é trabalho, por tipo de aba', () => {
+  assert.ok(N.ativa('padrao', { status: 'A MINUTAR' })); assert.ok(!N.ativa('padrao', { status: 'LANÇADO SIMP' }));
+  assert.ok(N.ativa('oficios', { status: 'PARA PROMOTOR CORRIGIR' })); assert.ok(N.ativa('oficios', { status: 'ENVIADO ASSESSORIA' }));
+  assert.ok(!N.ativa('oficios', { status: 'ENVIADO' })); assert.ok(!N.ativa('oficios', { status: '✉️ ENVIADO (e-mail)' }));
+  const hoje = '2026-12-12';
+  assert.ok(N.ativa('atas', { atendido: 'Pessoa Fictícia', pje: '000123-005/2026', dataAtendimento: '2026-11-20' }, hoje), 'dos últimos 30 dias');
+  assert.ok(!N.ativa('atas', { atendido: 'Pessoa Fictícia', pje: '000123-005/2026', dataAtendimento: '2026-10-01' }, hoje), 'antigo e já cadastrado');
+  assert.ok(N.ativa('atas', { atendido: 'Pessoa Fictícia', pje: 'A CADASTRAR', dataAtendimento: '2026-10-01' }, hoje), 'antigo, mas deve o cadastro');
+  assert.ok(!N.ativa('atas', { atendido: '', pje: 'A CADASTRAR' }, hoje), 'linha sem atendido não é atendimento');
+});
 console.log('núcleo: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : ''));

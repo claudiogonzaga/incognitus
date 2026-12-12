@@ -26,8 +26,8 @@ de 1 hora; renovar pede um clique), sem acesso, conflitos.
 
 Cabeçalho na linha 1; colunas pelo NOME, sem os enfeites ("🤖 FEEDBACK_PARA_IA" vale FEEDBACK_PARA_IA). Aba compatível:
 PJE (ou SIMP, ou NUMERO) + STATUS + ID_ATO. Coluna fora do mapa nunca é tocada; o Incognitus não apaga nem ordena linha e
-não escreve na linha 1 (salvo criar a ID_ATO, a pedido). Abas ligadas: JUDICIAL e EXTRA, se existirem; senão, as que
-seguem o contrato.
+não escreve na linha 1 (salvo criar a ID_ATO, a pedido). Abas ligadas: JUDICIAL, EXTRA, OFICIOS e ATAS_E_ATENDIMENTOS,
+as que existirem (as duas últimas, só para leitura: ver "As guias da Mesa"); senão, as que seguem o contrato.
 
 | Campo da mesa | Coluna | Sentido |
 |---|---|---|
@@ -79,6 +79,36 @@ de toda a minuta", "sempre nos dois". Quando o status vira `CORRIGIDO PELO PROMO
 vindo da planilha), o Incognitus tira o realce da minuta que ele guarda: o editor, o destaque `==assim==` do texto da IA,
 o .docx que ele gravou e o arquivo com os nomes reais. O Google Doc do LINK_MINUTA é do Graphé: o status chega à
 planilha, o diário chama o onEdit e a rodada de 5 min do Graphé tira o amarelo do Doc. Só o amarelo sai.
+
+## As guias da Mesa (12/12/2026)
+
+Pedido do Promotor: "abas, só que essas abas ficam em cima": "do judicial, do extrajudicial e dos ofícios, e dos atendimentos
+e atas, igual está no Graphé. Mas deve ser possível transitar entre essas abas".
+
+No alto da Mesa há quatro guias, uma para cada aba de trabalho da planilha do Graphé, com o número de casos vivos de
+cada uma: **Judicial** (JUDICIAL), **Extrajudicial** (EXTRA), **Ofícios** (OFICIOS) e **Atendimentos e atas**
+(ATAS_E_ATENDIMENTOS). O clique troca de guia; com o foco nelas, ← → Home End andam entre elas. A guia aberta fica
+guardada nos ajustes. "abrir na planilha" leva à aba correspondente.
+
+- **A mesa, os filtros, o painel lateral e a barra de ações mostram só a guia aberta.** O que está marcado em outra guia
+  espera lá; "Anonimizar" sem nada marcado vale para as linhas que faltam na guia aberta; o 🧹 Limpar também.
+- **Judicial e Extrajudicial recebem autos.** Os arquivos entram na guia aberta (`i.guia`) e o caso nasce nela (campo
+  local `guia`). Na Extrajudicial, o número é o do SIMP, tirado do nome do arquivo (`000123-005_2026`) ou do rótulo; o
+  número de processo citado no texto não muda a guia. O caso ligado à planilha fica na guia da aba dele. O caso que
+  ainda não está na planilha pode trocar de guia e ter o número escrito no painel lateral (campos "Número" e "Guia").
+- **"＋ autos"** num caso que só existe na planilha: os arquivos escolhidos entram naquele caso (`paraRec`), mesmo sem
+  o número no texto.
+- **"Pôr na planilha"** cria a linha na aba da guia do caso (`abaDoRec`); sem guia, na aba do número, como antes.
+- **Ofícios e Atendimentos e atas vêm da planilha e são só de leitura** (só na web). O contrato é por tipo de aba
+  (`TIPOS`, em `sinc_nucleo.js`): OFICIOS = NUMERO_OFICIO + STATUS + ID_ATO; ATAS_E_ATENDIMENTOS = SIMP + ID_ATO, sem
+  STATUS. Todos os campos são "←". Motivo: o diário do Graphé (`SINC_ABAS_DADOS`) só aplica os efeitos da edição na
+  JUDICIAL e na EXTRA; escrever nas outras duas deixaria a célula mudada sem o onEdit. Para abrir a escrita, primeiro o
+  Graphé precisa aceitar essas abas no diário.
+- **O que entra na mesa**: ofício que não foi enviado (STATUS sem ENVIADO, fora "ENVIADO ASSESSORIA") nem tem status
+  final; atendimento ou ata com o ATENDIDO preenchido e que deve o cadastro no SIMP ("A CADASTRAR"), ou dos últimos 30
+  dias. O que deixa de ser trabalho sai da mesa na leitura seguinte.
+- **A ligação feita antes das guias** (só JUDICIAL e EXTRA) ganha sozinha as abas OFICIOS e ATAS_E_ATENDIMENTOS, se a
+  planilha as tiver. No aplicativo de mesa, que não sincroniza, só aparecem as guias Judicial e Extrajudicial.
 
 ## O diário (SINC_INCOGNITUS) e o Graphé
 
