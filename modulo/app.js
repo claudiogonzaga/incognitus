@@ -25,6 +25,7 @@ const estado = {
   minutas: {},   // mapa do caso → { itens } : as minutas da IA reidentificadas no próprio card
   autosAnon: {}, // mapa do caso → o texto anonimizado do caso inteiro (o que o 🧠 manda à IA)
   mpa: {},       // mapa do caso → o 🧠 Melhor Próximo Ato daquele caso { etapa, t0, msg, resultado… }
+  pca: {},       // mapa do caso → a pré-correção (PCA) daquele caso: outra conversa, de olhos novos (12/12/2026)
   porteiroResposta: null, porteiroPerguntas: [],   // só no e2e: a resposta automática à confirmação do porteiro
   porteiroSemRepasse: false,                       // só no e2e: sem o repasse, para a pergunta do porteiro ter o que mostrar
 };
@@ -180,8 +181,8 @@ function progresso(i) {
 // filtros do alto da fila separam por status, com a contagem de cada um, como as abas e os filtros do painel do Graphé.
 const LAPIDES = { tirado: '✕ tirado da fila', concluido: '✅ caso concluído' };
 function casoTrabalhando(mapa) {
-  const m = estado.mpa[mapa], b = estado.minutas[mapa];
-  return !!((m && !['pronto', 'erro'].includes(m.etapa)) || (b && b.itens.some((x) => x.etapa === 'trabalhando')));
+  const m = estado.mpa[mapa], p = estado.pca[mapa], b = estado.minutas[mapa], trab = (x) => x && !['pronto', 'erro'].includes(x.etapa);
+  return !!(trab(m) || trab(p) || (b && b.itens.some((x) => x.etapa === 'trabalhando')));
 }
 function trabalhandoNoCard(i) {
   if (estado.rodando && !['pronto', 'erro', 'fila'].includes(i.etapa)) return true;
@@ -570,7 +571,7 @@ function alvosDaAcao(qual) {
   if (qual === 'gerar') return livres.filter((mp) => !temMinuta(mp));
   if (qual === 'refazer') return livres.filter((mp) => temMinuta(mp));
   const comMinuta = livres.filter((mp) => { const m = estado.mpa[mp]; return !!(m && m.etapa === 'pronto' && m.conv && m.minuta); });
-  // 12/12/2026: um caso só, sem minuta do 🧠, também se corrige — com a minuta feita fora (a janela pede o arquivo ou o texto)
+  // 12/12/2026: um caso só, sem minuta do 🧠, também se corrige — com a minuta da equipe ou de outra IA (a janela pede o arquivo, o link ou o texto)
   return comMinuta.length || livres.length !== 1 ? comMinuta : livres;
 }
 function desenharAcoes() {
@@ -599,8 +600,8 @@ async function aplicarAcao(qual) {
   if (alvos.length > 1) return abrirLote(qual);
   if (qual === 'corrigir') {
     const m0 = estado.mpa[alvos[0]];
-    if (!(m0 && m0.etapa === 'pronto' && m0.conv && m0.minuta)) return abrirPcaExterna(alvos[0]);
-    const p = responderMpa(alvos[0], 'pca', ''); abrirMpa(alvos[0]); return p;
+    if (!(m0 && m0.etapa === 'pronto' && m0.conv && m0.minuta)) return abrirPca(alvos[0]);
+    return pcaDoCerebro(alvos[0], true);
   }
   return gerarNoCaso(alvos[0], true);
 }
@@ -636,7 +637,7 @@ async function rodarLote() {
   try {
     for (const mapa of alvos) {
       if (estado.lote.parar) break;
-      const m = await (qual === 'corrigir' ? responderMpa(mapa, 'pca', '') : gerarNoCaso(mapa, false));
+      const m = await (qual === 'corrigir' ? pcaDoCerebro(mapa, false) : gerarNoCaso(mapa, false));
       estado.lote.feitos++;
       if (m && m.etapa === 'erro') { estado.lote.erros++; if (pararNoErro) break; }
       desenhar();
@@ -696,8 +697,9 @@ function desenharPainel() {
           '<button type="button" class="ac pas" data-mais-autos="1">＋ Anonimizar os autos aqui</button></div>'
       : '<div class="acoes">' + (temMinuta ? '<button type="button" class="ac min" data-minuta="' + esc(mapa) + '">📝 Minuta</button>'
           : '<button type="button" class="ac min" data-mpa="' + esc(mapa) + '"' + (m && !['pronto', 'erro'].includes(m.etapa) ? ' disabled' : '') + '>🧠 Gerar minuta</button>') +
-        '<button type="button" class="ac min" data-pca-ext="' + esc(mapa) + '"' + (m && !['pronto', 'erro'].includes(m.etapa) ? ' disabled' : '') +
-          ' title="Pré-correção (PCA) de uma minuta feita fora do 🧠 — pela equipe ou por outra IA">🔎 Pré-corrigir</button>' +
+        '<button type="button" class="ac min" data-pca-ext="' + esc(mapa) + '"' + (casoTrabalhando(mapa) ? ' disabled' : '') +
+          ' title="' + esc(TITULO_PCA) + '">🔎 Pré-corrigir</button>' +
+        (estado.pca[mapa] ? '<button type="button" class="ac min" data-pca-ver="' + esc(mapa) + '" title="Abre a conversa da pré-correção deste caso">🔎 Ver a PCA</button>' : '') +
         '<button type="button" class="ac pdf" data-ver="' + esc(i.saida.pdf) + '" data-rotulo="anonimizado">📄 PDF dos autos</button>' +
         '<button type="button" class="ac pas" data-revelar="' + esc(i.saida.pdf) + '">📁 Pasta do caso</button>' +
         (t && t.alvo ? '<button type="button" class="ac tpl" data-template="' + esc(t.alvo) + '" title="' + esc(t.nome) + '">🧬 Template</button>' : '') + '</div>') +
@@ -1508,8 +1510,7 @@ function painelDoCard(i) {
       '<span class="par-cerebro"><button class="cerebro" data-mpa="' + esc(mapa) + '"' + (trab ? ' disabled' : '') + ' title="Melhor Próximo Ato: a IA lê os autos anonimizados' + n +
         ' com o seu prompt, faz a análise e redige a minuta (' + esc(rotuloIa()) + ')">' + (trab ? '🧠 Gerando…' : m && m.etapa === 'pronto' ? '🧠 Gerar de novo' : '🧠 Gerar minuta') + '</button>' +
       '<button class="cerebro-ia" data-ia-escolha="' + esc(mapa) + '"' + (trab ? ' disabled' : '') + ' title="Escolher a IA, o modelo e o nível de esforço">⚙ ' + esc(rotuloIa()) + '</button></span>' +
-      '<button class="ghost" data-pca-ext="' + esc(mapa) + '"' + (trab ? ' disabled' : '') + ' title="Pré-correção (PCA) de uma minuta feita fora do 🧠 — pela equipe ou por outra IA: ' +
-        'escolha o arquivo ou cole o texto; a IA confere contra os autos' + n + ' e aponta os erros, sem reescrever">🔎 Pré-corrigir minuta…</button>' +
+      '<button class="ghost" data-pca-ext="' + esc(mapa) + '"' + (casoTrabalhando(mapa) ? ' disabled' : '') + ' title="' + esc(TITULO_PCA) + '">🔎 Pré-corrigir minuta…</button>' +
       '<button class="ghost" data-colar="' + esc(mapa) + '" title="A minuta que a IA escreveu com os tokens volta aos nomes reais com o mapa' + n +
         ': escolha o arquivo (.docx, .txt ou .md), cole o texto, ou arraste o arquivo para este card">Reidentificar minuta…</button>' +
       '<button class="ghost" data-concluir="' + esc(mapa) + '"' + (casoTrabalhando(mapa) ? ' disabled' : '') +
@@ -1533,6 +1534,16 @@ function resultadosDoCard(mapa) {
       '<button class="ghost mini" data-revelar="' + esc(m.real) + '">Mostrar na pasta</button>' +
       (m.sobras && m.sobras.length ? '<div class="aviso">' + esc(avisoSobras(m.sobras)) + '</div>' : '') +
       (m.avisos && m.avisos.length ? '<div class="aviso">⚠ ' + esc(m.avisos.join(' · ')) + '</div>' : '') + '</li>');
+  }
+  const p = estado.pca[mapa];
+  if (p && !['pronto', 'erro'].includes(p.etapa)) {
+    out.push('<li>⏳ 🔎 PCA: ' + esc(p.msg) + ' · <span data-mpa-tempo="pca:' + esc(mapa) + '">' + Math.round((Date.now() - p.t0) / 1000) + ' s</span></li>');
+  } else if (p && p.etapa === 'erro') {
+    out.push('<li class="erro">🔎 PCA: ' + esc(p.erro) + ' <button class="ghost mini" data-pca-ver="' + esc(mapa) + '">Ver</button></li>');
+  } else if (p && p.etapa === 'pronto') {
+    out.push('<li>✓ 🔎 <b>Pré-correção (PCA) pronta</b> · ' + esc((p.fonte && p.fonte.titulo) || 'minuta') + ' · ' + usdTexto(p.usd) + ' · ' + p.segundos + ' s' +
+      ' <button class="ghost mini" data-pca-ver="' + esc(mapa) + '" title="Abre a conversa da PCA: os apontamentos e a caixa para perguntar ao revisor">Ver e perguntar</button>' +
+      (p.real ? '<button class="ghost mini" data-revelar="' + esc(p.real) + '">Mostrar na pasta</button>' : '') + '</li>');
   }
   const b = estado.minutas[mapa] || { itens: [] };
   for (const x of b.itens) {
@@ -1607,17 +1618,16 @@ const MPA_TAREFA_ORIENTADA = (t, suspensa) => MPA_TAREFA_MINUTA +
 const MPA_TAREFA_COMPLEMENTO = (t) => 'Quem pediu a minuta leu a peça e pede isto:\n\n' + t + '\n\nReescreva a peça inteira ' +
   'incorporando o pedido. Mantenha o que não foi pedido para mudar. Use os tokens « » no lugar dos nomes e dados, como nos ' +
   'autos. Responda só com a minuta.';
-const MPA_TAREFA_PCA = (pca, t) => 'Faça agora a PRÉ-CORREÇÃO da minuta acima (a última que você redigiu), conforme a PCA ' +
-  'abaixo: aponte só o que ela manda apontar, com o trecho e o porquê. NÃO reescreva a minuta nesta resposta. Use os tokens « » ' +
-  'como nos autos.' + (t ? '\n\nOBSERVAÇÃO DE QUEM PEDE: ' + t : '') + '\n\n===== PCA — PRÉ-CORREÇÃO (instruções) =====\n' + pca +
-  '\n===== FIM DA PCA =====';
-// 12/12/2026 (pedido do usuário: "além do melhor próximo ato, eu quero a pré-correção também, no Incognitus"): a PCA de uma
-// minuta feita FORA desta conversa (pela equipe, no Copilot, ou por outra IA), conferida contra os autos do caso.
-const MPA_TAREFA_PCA_EXTERNA = (pca, t) => 'Faça a PRÉ-CORREÇÃO da MINUTA A CONFERIR acima, que foi redigida fora desta ' +
-  'conversa (pela equipe ou por outra IA), contra os AUTOS acima, conforme a PCA abaixo: aponte só o que ela manda apontar, com ' +
-  'o trecho e o porquê, e a fonte nos autos (ID e/ou página). NÃO reescreva a minuta nesta resposta. Use os tokens « » como nos ' +
-  'autos; nome que aparecer na minuta sem token (a assinatura, por exemplo) não é erro por isso.' + (t ? '\n\nOBSERVAÇÃO DE QUEM PEDE: ' + t : '') +
+// 12/12/2026 (pedido do usuário: "a PCA é uma segunda visão, numa segunda conversa", mesmo para a minuta do próprio 🧠): a
+// minuta — a do 🧠, a da equipe ou a de outra IA — vai a uma conversa nova, que não viu a análise nem o raciocínio de quem
+// a redigiu; só os autos, a minuta e a PCA.
+const MPA_TAREFA_PCA = (pca, t) => 'Faça a PRÉ-CORREÇÃO da MINUTA A CONFERIR acima, que foi redigida em outra conversa (por ' +
+  'outra IA ou pela equipe), contra os AUTOS acima, conforme a PCA abaixo: aponte só o que ela manda apontar, com o trecho e o ' +
+  'porquê, e a fonte nos autos (ID e/ou página). NÃO reescreva a minuta nesta resposta. Use os tokens « » como nos autos; nome ' +
+  'que aparecer na minuta sem token (a assinatura, por exemplo) não é erro por isso.' + (t ? '\n\nOBSERVAÇÃO DE QUEM PEDE: ' + t : '') +
   '\n\n===== PCA — PRÉ-CORREÇÃO (instruções) =====\n' + pca + '\n===== FIM DA PCA =====';
+const TITULO_PCA = 'Pré-correção (PCA): uma segunda visão, numa conversa nova — a IA só vê os autos anonimizados, a minuta e a PCA ' +
+  '(não a análise nem o raciocínio de quem redigiu) e aponta os erros, sem reescrever. Vale para a minuta do 🧠, da equipe ou de outra IA.';
 const SISTEMA_PCA = 'Você é o revisor das minutas de uma Promotoria de Justiça. Confere a minuta contra os autos, com rigor e ' +
   'sem perfeccionismo: o que importa é o erro que prejudica o caso ou quem assina. Os nomes e dados pessoais vêm como tokens « ».';
 const MPA_TAREFA_PERGUNTA = (t) => 'Quem pediu a análise pergunta:\n\n' + t + '\n\nResponda de forma direta, com base nos autos e ' +
@@ -2224,12 +2234,16 @@ async function enviarIa(corpo, mapaObj, aceitos, m, ia) {
   return r;
 }
 
+/** A conversa da janela do 🧠: a do próprio 🧠 ou (12/12/2026) a da PCA, que é outra conversa, ao lado dela. */
+const convDoCaso = (mapa, vista) => (vista === 'pca' ? estado.pca : estado.mpa)[mapa];
+const convDoTempo = (k) => (String(k).startsWith('pca:') ? estado.pca[String(k).slice(4)] : estado.mpa[k]);
+
 /** Uma rodada de trabalho do 🧠 (a primeira ou uma resposta de quem usa): o relógio, o redesenho e o erro. Com `volta`
  *  (uma resposta), o erro não apaga o que já estava pronto: a conversa volta ao ponto de antes e a janela mostra o erro. */
 async function trabalharMpa(mapa, m, fn, volta) {
   m.t0 = Date.now();
   const tique = setInterval(() => {
-    document.querySelectorAll('[data-mpa-tempo]').forEach((el) => { const x = estado.mpa[el.dataset.mpaTempo]; if (x) el.textContent = Math.round((Date.now() - x.t0) / 1000) + ' s'; });
+    document.querySelectorAll('[data-mpa-tempo]').forEach((el) => { const x = convDoTempo(el.dataset.mpaTempo); if (x) el.textContent = Math.round((Date.now() - x.t0) / 1000) + ' s'; });
   }, 1000);
   desenhar();
   try {
@@ -2375,21 +2389,6 @@ async function fazerPergunta(m, pergunta) {
   fala(m, { quem: 'ia', tipo: 'resposta', titulo: '🤖 ' + c.modelo + ' — resposta', md: r.texto });
 }
 
-/** A pré-correção (17/11/2026): a PCA lida agora, na mesma conversa; a resposta vira bolha e não mexe na minuta. */
-async function fazerPca(m, t) {
-  const c = m.conv, pca = await lerPca();
-  c.ctx.etapa = 'a IA está fazendo a pré-correção (PCA)';
-  Object.assign(m, { etapa: 'conversa', msg: c.ctx.etapa }); desenhar();
-  passo(m, '📄 PCA lida: ' + pca.titulo);
-  c.msgs.push({ role: 'user', content: [{ type: 'text', text: MPA_TAREFA_PCA(pca.texto, t) }] });
-  const j = await conversaMpa(c.base, c.msgs, c.ctx);
-  const resposta = textoDaResposta(j);
-  if (!resposta) throw new Error('A IA não respondeu à pré-correção.');
-  c.msgs.push({ role: 'assistant', content: j.content });
-  const r = await estado.worker.pedir('reidentificar', { texto: resposta, mapa: c.mapaJson });
-  fala(m, { quem: 'ia', tipo: 'resposta', titulo: '🤖 ' + c.modelo + ' — a pré-correção (PCA)', md: r.texto });
-}
-
 /** A PCA das Configurações do 🧠; sem ela, a versão light que vem no Incognitus (12/12/2026: a pré-correção sempre à mão). */
 async function lerPca() {
   const pca = await lerFonte(fonteIa('pca'));
@@ -2398,11 +2397,13 @@ async function lerPca() {
   return { texto: tx, tipo: 'padrao', titulo: p.titulo, caracteres: tx.length };
 }
 
-/** A pré-correção de uma minuta feita fora (12/12/2026). `minuta` = { texto, titulo }, com os nomes reais: aqui eles viram os
- *  tokens do mapa do caso; o pedido passa pelo porteiro; a resposta volta com os nomes. A conversa fica aberta na janela do 🧠
- *  (perguntar, ou "➕ Complementar" para a IA reescrever a peça com as correções). */
-async function rodarPcaExterna(mapa, minuta) {
-  const m = estado.mpa[mapa] = { etapa: 'prompt', msg: 'lendo a PCA', t0: Date.now(), itens: [], rodada: [], rev: 0, externa: true };
+/** A pré-correção (PCA), 12/12/2026 (pedido do usuário: "é uma segunda visão, numa segunda conversa"): a minuta — a do 🧠,
+ *  a da equipe ou a de outra IA — vai a uma conversa NOVA, que só vê os autos anonimizados, a minuta e a PCA; não vê a
+ *  análise nem o raciocínio de quem a redigiu. `minuta` = { texto, titulo, doCerebro }, com os nomes reais: aqui eles viram os
+ *  tokens do mapa do caso; o pedido passa pelo porteiro; a resposta volta com os nomes. A conversa fica em estado.pca, ao
+ *  lado da do 🧠, e abre na mesma janela (perguntar ao revisor, refazer a PCA ou levar as correções ao 🧠). */
+async function rodarPca(mapa, minuta) {
+  const m = estado.pca[mapa] = { etapa: 'prompt', msg: 'lendo a PCA', t0: Date.now(), itens: [], rodada: [], rev: 0, pca: true, fonte: minuta };
   return trabalharMpa(mapa, m, async () => {
     const ia = escolhaIa(), P = SkiaIas.PROVEDORES[ia.provedor];
     const sit = await invoke('ia_situacao');
@@ -2417,18 +2418,18 @@ async function rodarPcaExterna(mapa, minuta) {
     const tok = async (t) => (await estado.worker.pedir('aplicarMapa', { texto: t, mapa: mapaJson })).texto;
     m.msg = 'trocando os nomes da minuta pelos tokens do caso'; desenhar();
     const minTok = await tok(minuta.texto);
-    fala(m, { quem: 'eu', titulo: '📄 Minuta para pré-corrigir: ' + minuta.titulo, md: minuta.texto });
-    passo(m, '🔒 Minuta e autos anonimizados prontos para o envio (' + minTok.length.toLocaleString('pt-BR') + ' e ' +
+    fala(m, { quem: 'eu', titulo: '📄 Minuta conferida: ' + minuta.titulo, md: minuta.texto });
+    passo(m, '🔒 Conversa nova, só com os autos anonimizados, a minuta e a PCA (' + minTok.length.toLocaleString('pt-BR') + ' e ' +
       autos.length.toLocaleString('pt-BR') + ' caracteres; os nomes vão como tokens do mesmo mapa)');
     const user1 = { role: 'user', content: [
       { type: 'text', text: 'AUTOS ANONIMIZADOS (Incognitus)\n\n' + autos, cache_control: { type: 'ephemeral' } },
-      { type: 'text', text: 'MINUTA A CONFERIR (redigida fora desta conversa; os nomes trocados pelos tokens dos autos)\n\n' + minTok },
-      { type: 'text', text: MPA_TAREFA_PCA_EXTERNA(pca.texto, '') }] };
+      { type: 'text', text: 'MINUTA A CONFERIR (redigida em outra conversa; os nomes trocados pelos tokens dos autos)\n\n' + minTok },
+      { type: 'text', text: MPA_TAREFA_PCA(pca.texto, '') }] };
     const base = { model: ia.modelo, max_tokens: MPA_MAX_TOKENS, system: SISTEMA_PCA };
     if ((ia.provedor === 'anthropic' || P.formato === 'anthropic') && ia.esforco) base.output_config = { effort: ia.esforco };
     const ctx = { mapaObj, aceitos: new Set(), m, livro: null, tok, usd: 0, modelos: [], leituras: 0, etapa: 'a IA está fazendo a pré-correção (PCA)', ia };
     const c = m.conv = { base, msgs: [user1], ctx, mapaJson, avisos: [], extras: {}, prompt: { titulo: pca.titulo }, modelo: ia.modelo,
-      analise: '', minuta: minTok, suspensa: '', proximo: '', rA: { texto: '', sobras: [] }, rM: { texto: minuta.texto, sobras: [] }, externa: minuta.titulo };
+      analise: '', minuta: minTok, suspensa: '', proximo: '', rA: { texto: '', sobras: [] }, rM: { texto: minuta.texto, sobras: [] }, pca: true };
     Object.assign(m, { etapa: 'conversa', msg: ctx.etapa }); desenhar();
     const j = await conversaMpa(base, c.msgs, ctx);
     const resposta = textoDaResposta(j);
@@ -2436,8 +2437,61 @@ async function rodarPcaExterna(mapa, minuta) {
     c.msgs.push({ role: 'assistant', content: j.content });
     const r = await estado.worker.pedir('reidentificar', { texto: resposta, mapa: mapaJson });
     fala(m, { quem: 'ia', tipo: 'resposta', titulo: '🤖 ' + ia.modelo + ' — a pré-correção (PCA)', md: r.texto });
+    m.pcaTexto = r.texto;
+    await gravarPca(mapa, m, r.texto);
     await fecharMpa(mapa, m, true);
   });
+}
+/** A PCA gravada ao lado do MPA, na subpasta dos nomes reais: "<autos> — PCA 14h05 (nomes reais).md". */
+async function gravarPca(mapa, m, texto) {
+  const i = estado.fila.find((x) => x.saida && x.saida.mapa === mapa);
+  if (!i) return;
+  try {
+    const hora = new Date(), hh = String(hora.getHours()).padStart(2, '0') + 'h' + String(hora.getMinutes()).padStart(2, '0');
+    const baseNome = nomeDe(i.saida.pdf).replace(/_anon\.pdf$/i, '').replace(/\.pdf$/i, '');
+    const caminho = mapa.slice(0, mapa.length - nomeDe(mapa).length) + baseNome + ' — PCA ' + hh + ' (nomes reais).md';
+    await invoke('gravar_texto', { caminho, texto: '# Pré-correção (PCA) — ' + m.fonte.titulo + '\n\n' + texto + '\n' });
+    m.real = caminho;
+    passo(m, '💾 PCA gravada: ' + nomeDe(caminho) + ' (na subpasta dos nomes reais)');
+  } catch (e) { passo(m, '⚠ Não consegui gravar a PCA em arquivo: ' + String((e && e.message) || e), 'nota'); }
+}
+/** A minuta do 🧠 como está agora: a que você editou no editor (só a peça, sem a análise) ou a que a IA entregou. */
+function minutaParaPca(m) {
+  if (!m.edicao) return m.minuta;
+  const t = deltaParaParagrafos(m.edicao).map((p) => p.trechos.map((x) => x.t || '').join('')).join('\n\n');
+  const k = t.search(MPA_TESOURA_RE);
+  return k < 0 ? t : t.slice(k).replace(MPA_TESOURA_RE, '').trim();
+}
+/** A PCA da minuta do 🧠, numa conversa nova (o botão 🔎 Pré-correção da janela, a ação da mesa e o lote). */
+async function pcaDoCerebro(mapa, abrir) {
+  const m0 = estado.mpa[mapa];
+  if (!(m0 && m0.etapa === 'pronto' && m0.minuta)) return m0;
+  const p = rodarPca(mapa, { texto: minutaParaPca(m0), titulo: 'a minuta do 🧠' + (m0.edicao ? ' (com o que você editou)' : ''), doCerebro: true });
+  if (abrir) abrirMpa(mapa, 'pca');
+  const m = await p;
+  if (m && m.etapa === 'pronto' && m.conv) anotarPcaNaMesa(mapa, m.conv.ctx.ia);
+  return m;
+}
+/** Refazer a PCA, do zero: a minuta do 🧠 como está agora, ou a mesma minuta de fora. */
+async function refazerPca(mapa) {
+  const p0 = estado.pca[mapa];
+  if (!p0 || !p0.fonte) return;
+  if (p0.fonte.doCerebro && estado.mpa[mapa] && estado.mpa[mapa].minuta) return pcaDoCerebro(mapa, true);
+  const p = rodarPca(mapa, p0.fonte);
+  abrirMpa(mapa, 'pca');
+  const m = await p;
+  if (m && m.etapa === 'pronto' && m.conv) anotarPcaNaMesa(mapa, m.conv.ctx.ia);
+  return m;
+}
+/** As correções da PCA levadas à conversa do 🧠, que reescreve a peça (o "➕ Complementar", com a PCA como pedido). */
+async function levarPcaAoCerebro(mapa, t) {
+  const p = estado.pca[mapa], m0 = estado.mpa[mapa];
+  if (!(p && p.pcaTexto && p.fonte && p.fonte.doCerebro && m0 && m0.etapa === 'pronto' && m0.minuta)) return;
+  const pedido = 'Um revisor, em outra conversa, fez a pré-correção (PCA) da sua minuta contra os autos. Corrija a peça conforme ' +
+    'os apontamentos que procedem e mantenha o que não proceder.\n\n===== PCA =====\n' + p.pcaTexto + '\n===== FIM DA PCA =====' +
+    (String(t || '').trim() ? '\n\nORIENTAÇÃO DE QUEM PEDE: ' + String(t).trim() : '');
+  abrirMpa(mapa, '');
+  return responderMpa(mapa, 'complementar', pedido, '');
 }
 /** A mesa anota a pré-correção: o status ganha " | PCA" (a convenção do Graphé) e a IA que corrigiu. */
 function anotarPcaNaMesa(mapa, ia) {
@@ -2448,17 +2502,19 @@ function anotarPcaNaMesa(mapa, ia) {
   porCampo(rec, 'modeloIa', rotuloIa(ia), 'IA');
 }
 
-// a janela da minuta feita fora: o arquivo ou o texto colado
-function abrirPcaExterna(mapa) {
-  const d = $('dlg_pca_ext');
+// a janela da PCA: a minuta do 🧠 (já posta, se houver) ou outra — o arquivo, o link ou o texto colado
+function abrirPca(mapa) {
+  const d = $('dlg_pca_ext'), m0 = estado.mpa[mapa], doCerebro = !!(m0 && m0.etapa === 'pronto' && m0.minuta);
   d.dataset.mapa = mapa;
-  $('pca_ext_entrada').value = '';
-  $('pca_ext_info').textContent = 'IA: ' + rotuloIa() + ' (troque no ⚙ ao lado do 🧠).';
-  delete d.dataset.titulo;
+  delete d.dataset.titulo; delete d.dataset.cerebro;
+  $('pca_ext_entrada').value = doCerebro ? minutaParaPca(m0) : '';
+  if (doCerebro) { d.dataset.titulo = 'a minuta do 🧠' + (m0.edicao ? ' (com o que você editou)' : ''); d.dataset.cerebro = '1'; }
+  $('pca_ext_info').textContent = (doCerebro ? 'A minuta do 🧠 já está aqui. Para conferir outra versão, troque pelo arquivo, pelo link ou pelo texto. ' : '') +
+    'IA: ' + rotuloIa() + ' (troque no ⚙ ao lado do 🧠).';
   d.showModal();
   $('pca_ext_entrada').focus();
 }
-async function pcaExternaArquivo() {
+async function pcaJanelaArquivo() {
   const r = await T.dialog.open({ multiple: false, directory: false, filters: [{ name: 'Minuta', extensions: ['docx', 'txt', 'md'] }] });
   const f = Array.isArray(r) ? r[0] : r;
   if (!f) return;
@@ -2466,9 +2522,10 @@ async function pcaExternaArquivo() {
     const lido = await invoke('ia_prompt_ler', { fonte: f });
     $('pca_ext_entrada').value = lido.texto;
     $('dlg_pca_ext').dataset.titulo = lido.titulo || nomeDe(f);
+    delete $('dlg_pca_ext').dataset.cerebro;
   } catch (e) { avisar('Não consegui ler a minuta: ' + ((e && e.message) || e)); }
 }
-async function pcaExternaRodar() {
+async function pcaJanelaRodar() {
   const d = $('dlg_pca_ext');
   let txt = $('pca_ext_entrada').value.replace(/\r\n?/g, '\n');
   if (/^https?:\/\/\S+$/.test(txt.trim())) {   // o link da minuta (Google Doc, Drive, OneDrive): o app lê com o login de quem usa
@@ -2477,11 +2534,12 @@ async function pcaExternaRodar() {
       const r = await invoke('ia_prompt_ler', { fonte: txt.trim() });
       txt = String(r.texto || '').replace(/\r\n?/g, '\n');
       d.dataset.titulo = r.titulo || 'minuta do link';
+      delete d.dataset.cerebro;
     } catch (e) { $('pca_ext_info').textContent = '❌ ' + String((e && e.message) || e); return; }
   }
   if (txt.trim().length < 200) { $('pca_ext_info').textContent = 'A minuta está vazia ou curta demais: escolha o arquivo ou cole o texto.'; return; }
   let mapa = d.dataset.mapa;
-  const titulo = d.dataset.titulo || 'texto colado';
+  const titulo = d.dataset.titulo || 'texto colado', doCerebro = d.dataset.cerebro === '1';
   d.close();
   if (!estado.autosAnon[mapa]) {   // caso de outro dia: os autos voltam a ser anonimizados antes
     const ids = await reanonimizar([mapa]);
@@ -2489,8 +2547,8 @@ async function pcaExternaRodar() {
     if (!it) { avisar('Não consegui anonimizar os autos de novo.'); return; }
     mapa = it.saida.mapa;
   }
-  const p = rodarPcaExterna(mapa, { texto: txt, titulo });
-  abrirMpa(mapa);
+  const p = rodarPca(mapa, { texto: txt, titulo, doCerebro });
+  abrirMpa(mapa, 'pca');
   const m = await p;
   if (m && m.etapa === 'pronto' && m.conv) anotarPcaNaMesa(mapa, m.conv.ctx.ia);
 }
@@ -2518,26 +2576,26 @@ async function fecharMpa(mapa, m, semArquivos) {
   Object.assign(m, { etapa: 'pronto', msg: '', analise: rA.texto, minuta: rM ? rM.texto : '', suspensa: c.suspensa, proximo: c.proximo,
     usd: c.ctx.usd, segundos: Math.round((Date.now() - m.t0) / 1000), modelos: c.ctx.modelos, avisos, anexos: Object.keys(c.extras),
     sobras: [...new Set([...(rA.sobras || []), ...((rM && rM.sobras) || [])])], modelo: c.modelo, prompt: c.prompt.titulo });
-  if (!(c.externa && semArquivos)) anotarMinutaNaMesa(mapa, m, c);   // a PCA de minuta feita fora não a faz minuta do 🧠
+  if (!c.pca) anotarMinutaNaMesa(mapa, m, c);   // a conversa da PCA não faz minuta: a mesa só ganha o " | PCA"
 }
 
 /** A resposta de quem usa, na janela (17/11/2026, pedido do usuário: responder, discordar, insistir numa minuta ou num
  *  ato). `acao`: 'minuta' (gerar a peça, com a orientação escrita, mesmo se a análise a suspendeu), 'complementar'
  *  (reescrever a peça com o pedido), 'reanalise' (refazer a Fase 1 com a observação; a minuta vem em seguida) ou
  *  'pergunta'. O texto passa pelo mapa do caso (os nomes viram tokens) e pelo porteiro antes de sair. */
-async function responderMpa(mapa, acao, texto) {
-  const m = estado.mpa[mapa], c = m && m.conv;
+async function responderMpa(mapa, acao, texto, vista) {
+  if (acao === 'pca') return pcaDoCerebro(mapa, true);   // 12/12/2026: a PCA é outra conversa
+  const m = convDoCaso(mapa, vista), c = m && m.conv;
   texto = String(texto || '').trim();
   if (!c || m.etapa !== 'pronto') return m;
   if ((acao === 'complementar' || acao === 'pergunta') && !texto) return m;
   if (acao === 'complementar' && !c.minuta) acao = 'minuta';
-  if (acao === 'pca' && !c.minuta) return m;
   const volta = { n: c.msgs.length, c: { analise: c.analise, minuta: c.minuta, suspensa: c.suspensa, proximo: c.proximo, rA: c.rA, rM: c.rM },
     m: { edicao: m.edicao || null, docx: m.docx || null } };
   const rotulo = { reanalise: '🔁 Refazer a análise', minuta: c.suspensa ? '⛔ Gerar a minuta mesmo assim' : '📝 Gerar a minuta',
-    complementar: '➕ Complementar a minuta', pergunta: '💬 Pergunta', pca: '🔎 Pré-correção (PCA)' }[acao];
+    complementar: '➕ Complementar a minuta', pergunta: '💬 Pergunta' }[acao];
   fala(m, { quem: 'eu', titulo: rotulo, md: texto });
-  if (m.edicao && acao !== 'pergunta' && acao !== 'pca') passo(m, '✏️ O que você editou no editor não vai à IA: a peça nova parte do texto anterior dela', 'nota');
+  if (m.edicao && acao !== 'pergunta') passo(m, '✏️ O que você editou no editor não vai à IA: a peça nova parte do texto anterior dela', 'nota');
   return trabalharMpa(mapa, m, async () => {
     Object.assign(m, { etapa: 'conversa', msg: 'preparando o seu pedido' }); desenhar();
     const t = texto ? await c.ctx.tok(texto) : '';
@@ -2547,17 +2605,18 @@ async function responderMpa(mapa, acao, texto) {
       await minutaSeFaltar(m);
     } else if (acao === 'minuta') await fazerMinuta(m, MPA_TAREFA_ORIENTADA(t, !!c.suspensa));
     else if (acao === 'complementar') await fazerMinuta(m, MPA_TAREFA_COMPLEMENTO(t));
-    else if (acao === 'pca') await fazerPca(m, t);
     else await fazerPergunta(m, t);
-    await fecharMpa(mapa, m, acao === 'pergunta' || acao === 'pca');
+    await fecharMpa(mapa, m, acao === 'pergunta');
   }, volta);
 }
 
 // ── a janela ─────────────────────────────────────────────────────────────────────────────────────────────────────
-function abrirMpa(mapa) {
+function abrirMpa(mapa, vista) {
   const d = $('dlg_mpa');
-  if (!estado.mpa[mapa]) return;
+  vista = vista === 'pca' ? 'pca' : '';
+  if (!convDoCaso(mapa, vista)) return;
   d.dataset.mapa = mapa;
+  d.dataset.vista = vista;
   $('mpa_chat').dataset.marca = '';
   $('mpa_aprendeu').hidden = true;
   if (!d.open) d.showModal();
@@ -2592,8 +2651,8 @@ function itemMpaHtml(it, k, m) {
 
 /** O que o porteiro achou em claro nesta rodada do caso (na anonimização e nos envios desta janela), sem repetir o dado. */
 function rodadaDoCaso(mapa) {
-  const i = estado.fila.find((x) => x.saida && x.saida.mapa === mapa), m = estado.mpa[mapa], junta = new Map();
-  for (const e of [].concat((i && i.rodada) || [], (m && m.rodada) || [])) {
+  const i = estado.fila.find((x) => x.saida && x.saida.mapa === mapa), m = estado.mpa[mapa], p = estado.pca[mapa], junta = new Map();
+  for (const e of [].concat((i && i.rodada) || [], (m && m.rodada) || [], (p && p.rodada) || [])) {
     const k = chaveApr(e.valor), ja = junta.get(k);
     if (!ja) junta.set(k, { valor: e.valor, token: e.token, tipo: e.tipo, onde: [e.onde], situacao: e.situacao });
     else {
@@ -2643,9 +2702,9 @@ function desenharAprendeu(mapa) {
 function desenharMpa() {
   const d = $('dlg_mpa');
   if (!d || !d.open) return;
-  const mapa = d.dataset.mapa, m = estado.mpa[mapa];
+  const mapa = d.dataset.mapa, vista = d.dataset.vista || '', ePca = vista === 'pca', m = convDoCaso(mapa, vista);
   if (!m) return;
-  const chat = $('mpa_chat'), marca = mapa + '#' + (m.rev || 0) + '#' + m.etapa;
+  const chat = $('mpa_chat'), marca = vista + '#' + mapa + '#' + (m.rev || 0) + '#' + m.etapa;
   if (chat.dataset.marca !== marca) {
     const noFim = !chat.dataset.marca || chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
     chat.innerHTML = (m.itens || []).map((it, k) => itemMpaHtml(it, k, m)).join('') +
@@ -2655,24 +2714,47 @@ function desenharMpa() {
   }
   const trab = !['pronto', 'erro'].includes(m.etapa), pronto = m.etapa === 'pronto' && !!m.conv;
   const i = estado.fila.find((x) => x.saida && x.saida.mapa === mapa);
-  $('mpa_titulo').textContent = m.externa || (m.conv && m.conv.externa) ? '🔎 Pré-correção de minuta feita fora' : '🧠 Melhor Próximo Ato';
+  $('mpa_titulo').textContent = ePca ? '🔎 Pré-correção (PCA) — segunda visão, em outra conversa' : '🧠 Melhor Próximo Ato';
   $('mpa_info').textContent = (i ? nomeDe(i.saida.pdf) + ' · ' : '') + 'IA: ' + rotuloIa(m.conv ? m.conv.ctx.ia : escolhaIa()) +
     (m.conv && m.conv.ctx.usd !== 0 ? ' · ' + usdTexto(m.conv.ctx.usd) + (m.conv.ctx.usd == null ? '' : ' até aqui') : '');
   $('mpa_estado').hidden = !trab;
   if (trab) {
     $('mpa_estado_txt').textContent = m.msg || '';
-    $('mpa_relogio').dataset.mpaTempo = mapa;
+    $('mpa_relogio').dataset.mpaTempo = (ePca ? 'pca:' : '') + mapa;
     $('mpa_relogio').textContent = Math.round((Date.now() - m.t0) / 1000) + ' s';
   }
-  $('bt_mpa_enviar').textContent = m.minuta ? 'Complementar a minuta ➤' : 'Gerar a minuta ➤';
-  for (const b of ['bt_mpa_enviar', 'bt_mpa_reanalise', 'bt_mpa_pergunta', 'mpa_txt']) $(b).disabled = !pronto;
-  $('bt_mpa_pca').disabled = !pronto || !m.minuta;
-  $('bt_mpa_pca').hidden = false;   // 12/12/2026: sem PCA nas Configurações, vale a versão light do Incognitus
-  $('mpa_txt').placeholder = !pronto ? (trab ? 'A análise e a minuta aparecem acima, uma depois da outra. Depois, se quiser, responda por aqui.' : '')
-    : m.minuta ? 'Minuta pronta. Quer mudar algo, discordar ou pedir outro ato? Escreva aqui o que mudar ou acrescentar.'
-    : 'A IA suspendeu a minuta. Se quiser a peça mesmo assim, diga aqui qual ato e com que orientação (ou deixe em branco para seguir a análise).';
-  $('mpa_dica').textContent = !pronto ? '' : (m.minuta ? 'Complementar reescreve a peça com o seu pedido. ' : 'Gerar a minuta segue a sua orientação. ') +
-    'Refazer a análise recomeça da Fase 1 com a sua observação. Os nomes do caso que você escrever viram tokens antes de sair. Ctrl+Enter envia.';
+  const cerebro = estado.mpa[mapa], pca = estado.pca[mapa];
+  const levar = ePca && !!(m.fonte && m.fonte.doCerebro && cerebro && cerebro.etapa === 'pronto' && cerebro.conv && cerebro.minuta);
+  const pcaTrab = !!(pca && !['pronto', 'erro'].includes(pca.etapa));
+  $('bt_mpa_trocar').hidden = !(ePca ? cerebro : pca);
+  $('bt_mpa_trocar').textContent = ePca ? '🧠 Ver o 🧠' : '🔎 Ver a PCA';
+  if (ePca) {
+    $('bt_mpa_enviar').textContent = '➕ Corrigir a minuta do 🧠 com esta PCA';
+    $('bt_mpa_enviar').hidden = !levar;
+    $('bt_mpa_reanalise').textContent = '🔁 Refazer a PCA';
+    $('bt_mpa_pca').hidden = true;
+    for (const b of ['bt_mpa_enviar', 'bt_mpa_pergunta', 'mpa_txt']) $(b).disabled = !pronto;
+    $('bt_mpa_reanalise').disabled = trab || !m.fonte;
+    $('mpa_txt').placeholder = !pronto ? (trab ? 'A pré-correção aparece acima. Depois, se quiser, pergunte ao revisor por aqui.' : '')
+      : 'Pergunte ao revisor sobre a PCA' + (levar ? ', ou escreva uma orientação a mais e clique em "Corrigir a minuta do 🧠".' : '.');
+    $('mpa_dica').textContent = !pronto ? '' : 'Esta é outra conversa: o revisor só viu os autos, a minuta e a PCA — não a análise nem o raciocínio de quem redigiu. ' +
+      (levar ? '"Corrigir a minuta do 🧠" leva a PCA à conversa do 🧠, que reescreve a peça. ' : '') +
+      '"Refazer a PCA" confere de novo, do zero. Os nomes que você escrever viram tokens antes de sair. Ctrl+Enter pergunta.';
+  } else {
+    $('bt_mpa_enviar').hidden = false;
+    $('bt_mpa_enviar').textContent = m.minuta ? 'Complementar a minuta ➤' : 'Gerar a minuta ➤';
+    $('bt_mpa_reanalise').textContent = '🔁 Refazer a análise';
+    for (const b of ['bt_mpa_enviar', 'bt_mpa_reanalise', 'bt_mpa_pergunta', 'mpa_txt']) $(b).disabled = !pronto;
+    $('bt_mpa_pca').hidden = false;   // 12/12/2026: sem PCA nas Configurações, vale a versão light do Incognitus
+    $('bt_mpa_pca').disabled = !pronto || !m.minuta || pcaTrab;
+    $('bt_mpa_pca').textContent = pca ? '🔎 Nova pré-correção' : '🔎 Pré-correção';
+    $('mpa_txt').placeholder = !pronto ? (trab ? 'A análise e a minuta aparecem acima, uma depois da outra. Depois, se quiser, responda por aqui.' : '')
+      : m.minuta ? 'Minuta pronta. Quer mudar algo, discordar ou pedir outro ato? Escreva aqui o que mudar ou acrescentar.'
+      : 'A IA suspendeu a minuta. Se quiser a peça mesmo assim, diga aqui qual ato e com que orientação (ou deixe em branco para seguir a análise).';
+    $('mpa_dica').textContent = !pronto ? '' : (m.minuta ? 'Complementar reescreve a peça com o seu pedido. ' : 'Gerar a minuta segue a sua orientação. ') +
+      'Refazer a análise recomeça da Fase 1 com a sua observação. Pré-correção abre outra conversa, que confere a minuta de olhos novos. ' +
+      'Os nomes do caso que você escrever viram tokens antes de sair. Ctrl+Enter envia.';
+  }
   const n = rodadaDoCaso(mapa).length;
   $('bt_mpa_aprendeu').textContent = '🎓 O que o app aprendeu nesta rodada' + (n ? ' (' + n + ')' : '');
   if (!$('mpa_aprendeu').hidden) desenharAprendeu(mapa);
@@ -3332,7 +3414,9 @@ function ligar() {
     const mp = ev.target.closest('[data-mpa]');
     if (mp && !mp.disabled) gerarNoCaso(mp.dataset.mpa, true);
     const pe = ev.target.closest('[data-pca-ext]');
-    if (pe && !pe.disabled) { abrirPcaExterna(pe.dataset.pcaExt); return; }
+    if (pe && !pe.disabled) { abrirPca(pe.dataset.pcaExt); return; }
+    const pv = ev.target.closest('[data-pca-ver]');
+    if (pv) { abrirMpa(pv.dataset.pcaVer, 'pca'); return; }
     const mv = ev.target.closest('[data-mpa-ver]');
     if (mv) verMpa(mv.dataset.mpaVer);
     const sp = ev.target.closest('[data-separar]');
@@ -3368,8 +3452,9 @@ function ligar() {
     if (j && j.value) mexerNoCaso(estado.fila.find((x) => x.id === +j.dataset.juntar), j.value);
   };
   $('bt_colar_reid').onclick = reidColado;
-  $('bt_pca_ext_arquivo').onclick = () => pcaExternaArquivo();
-  $('bt_pca_ext_rodar').onclick = () => pcaExternaRodar().catch((e) => avisar(String((e && e.message) || e)));
+  $('bt_pca_ext_arquivo').onclick = () => pcaJanelaArquivo();
+  $('bt_pca_ext_rodar').onclick = () => pcaJanelaRodar().catch((e) => avisar(String((e && e.message) || e)));
+  $('pca_ext_entrada').oninput = () => { const d = $('dlg_pca_ext'); if (d.dataset.cerebro) { delete d.dataset.cerebro; d.dataset.titulo = 'a minuta do 🧠, editada aqui'; } };
   $('bt_pca_ext_cancelar').onclick = () => $('dlg_pca_ext').close();
   $('bt_colar_arquivo').onclick = () => { const d = $('dlg_colar'), mapa = d.dataset.mapa; d.close(); escolherMinutas(mapa); };
   $('bt_colar_copiar').onclick = () => copiarDe($('colar_saida'), $('bt_colar_copiar'));
@@ -3497,8 +3582,13 @@ function ligar() {
   $('bt_ia_google_sair').onclick = async () => { try { await invoke('ia_google_sair'); } catch (e) { avisar(String(e)); } mostrarIa(); };
   $('bt_mpa_fechar').onclick = () => $('dlg_mpa').close();
   const responder = (acao) => {
-    const mapa = $('dlg_mpa').dataset.mapa, m = estado.mpa[mapa], t = $('mpa_txt').value;
+    const d = $('dlg_mpa'), mapa = d.dataset.mapa, vista = d.dataset.vista || '', m = convDoCaso(mapa, vista), t = $('mpa_txt').value;
+    if (vista === 'pca') {   // 12/12/2026: na conversa da PCA, refazer é a PCA de novo e enviar leva as correções ao 🧠
+      if (acao === 'reanalise') { if (m && ['pronto', 'erro'].includes(m.etapa)) refazerPca(mapa); return; }
+      if (acao === 'enviar') { if (m && m.etapa === 'pronto') { $('mpa_txt').value = ''; levarPcaAoCerebro(mapa, t); } return; }
+    }
     if (!m || m.etapa !== 'pronto') return;
+    if (acao === 'pca') { pcaDoCerebro(mapa, true); return; }
     if (acao === 'enviar') acao = m.minuta ? 'complementar' : 'minuta';
     if ((acao === 'complementar' || acao === 'pergunta') && !t.trim()) {
       $('mpa_dica').textContent = acao === 'pergunta' ? 'Escreva a pergunta na caixa antes de enviar.' : 'Escreva na caixa o que mudar ou acrescentar na minuta.';
@@ -3506,13 +3596,14 @@ function ligar() {
       return;
     }
     $('mpa_txt').value = '';
-    responderMpa(mapa, acao, t);
+    responderMpa(mapa, acao, t, vista);
   };
+  $('bt_mpa_trocar').onclick = () => { const d = $('dlg_mpa'); abrirMpa(d.dataset.mapa, d.dataset.vista === 'pca' ? '' : 'pca'); };
   $('bt_mpa_enviar').onclick = () => responder('enviar');
   $('bt_mpa_reanalise').onclick = () => responder('reanalise');
   $('bt_mpa_pergunta').onclick = () => responder('pergunta');
   $('bt_mpa_pca').onclick = () => responder('pca');
-  $('mpa_txt').onkeydown = (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); responder('enviar'); } };
+  $('mpa_txt').onkeydown = (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); responder($('dlg_mpa').dataset.vista === 'pca' ? 'pergunta' : 'enviar'); } };
   $('bt_mpa_aprendeu').onclick = () => {
     const p = $('mpa_aprendeu');
     p.hidden = !p.hidden;
@@ -3529,7 +3620,7 @@ function ligar() {
     }
   };
   $('mpa_chat').onclick = (ev) => {
-    const mapa = $('dlg_mpa').dataset.mapa, m = estado.mpa[mapa];
+    const mapa = $('dlg_mpa').dataset.mapa, m = convDoCaso(mapa, $('dlg_mpa').dataset.vista);
     if (!m) return;
     const cp = ev.target.closest('[data-mpa-copiar]');
     if (cp) {

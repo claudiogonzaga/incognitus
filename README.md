@@ -135,12 +135,16 @@ e cola os pedaços.
 - **Os prompts são de quem usa**: o prompt para **gerar** a análise e a minuta, o **Guia de Formatação** e o prompt
   para **corrigir** a minuta (a pré-correção, botão **🔎 Pré-correção** na janela do 🧠). O app traz uma versão
   **light**, genérica, de cada um (`modulo/padroes/`), para começar; cada pessoa põe os seus. O RPP não tem padrão.
-- **Pré-corrigir uma minuta feita fora** (12/12/2026): a minuta que a equipe ou outra IA redigiu — arquivo `.docx`,
-  `.txt` ou `.md`, texto colado ou, no aplicativo, o link do Google Doc ou do OneDrive — passa pela PCA contra os autos
-  anonimizados do caso. Os nomes da minuta viram os tokens do mesmo mapa antes de sair; a resposta volta com os nomes
-  reais. Entra pelo botão **🔎 Pré-corrigir** do card ou pela ação **🔎 Corrigir minuta** da mesa (com um caso marcado
-  que não tem minuta do 🧠). Sem prompt de PCA nos Ajustes, vale a versão light. No fim, o status do caso ganha
-  `| PCA`. Com o **Claude do gabinete**, usa a chave do servidor e a cota de quem pede, como o 🧠.
+- **A pré-correção é outra conversa** (12/12/2026): a PCA é uma segunda visão. A minuta — a do 🧠, a da equipe ou a de
+  outra IA — vai a uma conversa nova, que só vê os autos anonimizados, a minuta e a PCA; não vê a análise nem o raciocínio
+  de quem redigiu. Entra pelo **🔎 Pré-correção** da janela do 🧠, pelo **🔎 Pré-corrigir** do card e do painel (a janela já
+  traz a minuta do 🧠; troca-se pelo arquivo `.docx`/`.txt`/`.md`, pelo texto colado ou, no aplicativo, pelo link do Google Doc
+  ou do OneDrive), pela ação **🔎 Corrigir minuta** da mesa e pelo lote. Os nomes da minuta viram os tokens do mesmo mapa
+  antes de sair; a resposta volta com os nomes reais e fica gravada em `… — PCA 14h05 (nomes reais).md`. A conversa da PCA
+  abre na mesma janela, ao lado da do 🧠 (**🔎 Ver a PCA** / **🧠 Ver o 🧠**): pergunta-se ao revisor, **🔁 Refazer a PCA**
+  confere de novo, do zero, e **➕ Corrigir a minuta do 🧠 com esta PCA** leva os apontamentos à conversa do 🧠, que reescreve
+  a peça. Sem prompt de PCA nos Ajustes, vale a versão light. No fim, o status do caso ganha `| PCA`. Com o **Claude do
+  gabinete**, usa a chave do servidor e a cota de quem pede, como o 🧠.
 - **A pasta de modelos** (sem Livro de Modelos): uma pasta do computador (inclusive a do Google Drive para computador,
   com os `.gdoc`, e a do OneDrive/SharePoint sincronizada), o link de uma pasta do **Google Drive** (com o login do
   Google e a permissão de ler as pastas do Drive, pedida à parte) ou o link de uma pasta do **OneDrive/SharePoint**

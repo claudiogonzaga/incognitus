@@ -66,7 +66,7 @@
       <button id="ac_gerar" class="ghost pequeno" disabled title="A IA lê os autos anonimizados dos casos marcados, faz a análise e redige a minuta">🧠 Gerar minuta</button>
       <button id="ac_auto" class="ghost pequeno" disabled title="Um caso marcado: a IA (por padrão o Qwen) escolhe o próximo ato e o modelo da sua pasta; você confirma; ela preenche o modelo com os dados dos autos; você desanonimiza">Minuta pelo modelo</button>
       <button id="ac_refazer" class="ghost pequeno" disabled title="Gera de novo a análise e a minuta dos casos marcados que já têm minuta">🔁 Refazer minuta</button>
-      <button id="ac_corrigir" class="ghost pequeno" disabled title="A IA confere a minuta com o prompt de pré-correção (PCA) e aponta o que achar, sem reescrevê-la: a minuta gerada pelo 🧠 ou, num caso só, uma minuta feita fora (pela equipe ou por outra IA)">🔎 Corrigir minuta</button>
+      <button id="ac_corrigir" class="ghost pequeno" disabled title="Pré-correção (PCA), uma segunda visão: em outra conversa, a IA confere a minuta só contra os autos e a PCA, sem ver a análise do 🧠, e aponta o que achar, sem reescrevê-la. Vale para a minuta do 🧠 ou, num caso só, para a da equipe ou de outra IA">🔎 Corrigir minuta</button>
       <button id="ac_parar_lote" class="ghost pequeno" hidden>Parar o lote</button>
       <button id="ac_ia" class="ghost pequeno" title="Escolher a IA, o modelo e o nível de esforço">⚙ IA</button>
     </div>
@@ -152,10 +152,11 @@
 </footer>
 
 <dialog id="dlg_pca_ext">
-  <h2>🔎 Pré-corrigir uma minuta feita fora</h2>
-  <p class="dica">A minuta que a equipe (ou outra IA) redigiu para este caso é conferida contra os autos anonimizados, com o
-    prompt de pré-correção (PCA). Os nomes dela viram os tokens do mesmo mapa dos autos antes de sair, e o porteiro confere
-    tudo antes do envio. A IA aponta os erros; não reescreve a minuta.</p>
+  <h2>🔎 Pré-correção (PCA) — segunda visão</h2>
+  <p class="dica">A minuta — a do 🧠, a da equipe ou a de outra IA — é conferida numa conversa nova, que só vê os autos
+    anonimizados, a minuta e o prompt de pré-correção (PCA): não vê a análise nem o raciocínio de quem a redigiu. Os nomes da
+    minuta viram os tokens do mesmo mapa dos autos antes de sair, e o porteiro confere tudo antes do envio. A IA aponta os
+    erros; não reescreve a minuta.</p>
   <button type="button" id="bt_pca_ext_arquivo" class="ghost">Escolher o arquivo da minuta (.docx, .txt ou .md)…</button>
   <textarea id="pca_ext_entrada" rows="10" spellcheck="false" placeholder="ou cole aqui o texto da minuta (no Google Docs: Ctrl+A, Ctrl+C) — no aplicativo, basta colar o link do Google Doc ou do OneDrive"></textarea>
   <p id="pca_ext_info" class="dica"></p>
@@ -194,7 +195,8 @@
     <div class="mpa-fila fim">
       <button type="button" id="bt_mpa_reanalise" class="mpa-bt sec">🔁 Refazer a análise</button>
       <button type="button" id="bt_mpa_pergunta" class="mpa-bt sec">💬 Perguntar</button>
-      <button type="button" id="bt_mpa_pca" class="mpa-bt sec" title="A IA confere a minuta com a PCA (o alarme de erro grave) e aponta o que achar, sem reescrevê-la">🔎 Pré-correção</button>
+      <button type="button" id="bt_mpa_trocar" class="mpa-bt sec" hidden>🔎 Ver a PCA</button>
+      <button type="button" id="bt_mpa_pca" class="mpa-bt sec" title="Abre outra conversa, em que a IA confere a minuta com a PCA (o alarme de erro grave) só contra os autos — sem ver a análise nem o raciocínio do 🧠 — e aponta o que achar, sem reescrevê-la">🔎 Pré-correção</button>
       <button type="button" id="bt_mpa_enviar" class="mpa-bt primary">Gerar a minuta ➤</button>
     </div>
   </div>
