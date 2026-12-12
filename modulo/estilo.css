@@ -292,7 +292,7 @@ button.perigo { background:var(--danger); border-color:var(--danger); color:var(
 :root {
   --m-sur:#fbf7f0; --m-zebra:#f5efe4; --m-line:#d9cdbb; --m-soft:#7a6e60; --m-head:#3b332b; --m-head-i:#f3ead9; --m-ac:#8a2b22; --m-ac-i:#fff6ee;
   --st-neutro:#ece4d6; --st-mpa:#D9EAD3; --st-refazer:#FFF2CC; --st-refazer2:#FFE599; --st-enviar:#D97757; --st-simp:#BDD7EE; --st-ass:#D9D2E9;
-  --st-midia:#FFEB3B; --st-lote:#FCE5CD; --st-erro:#D55050;
+  --st-midia:#FFEB3B; --st-lote:#FCE5CD; --st-erro:#D55050; --st-ia:#D0E0E3;
 }
 main#aba_anon { max-width:1400px; grid-template-columns:minmax(0, 1fr); }
 main#aba_anon.com-painel { grid-template-columns:minmax(0, 1fr) 330px; }
@@ -338,7 +338,7 @@ main#aba_anon.com-painel { grid-template-columns:minmax(0, 1fr) 330px; }
 .st small { font-weight:400; font-size:10px; }
 .st.mpa { background:var(--st-mpa); } .st.refazer { background:var(--st-refazer); } .st.refazer2 { background:var(--st-refazer2); }
 .st.enviar { background:var(--st-enviar); color:#000; } .st.simp { background:var(--st-simp); } .st.ass { background:var(--st-ass); }
-.st.midia { background:var(--st-midia); } .st.lote { background:var(--st-lote); } .st.andando { background:var(--st-refazer); } .st.erro { background:var(--st-erro); color:#fff; }
+.st.ia { background:var(--st-ia); } .st.midia { background:var(--st-midia); } .st.lote { background:var(--st-lote); } .st.andando { background:var(--st-refazer); } .st.erro { background:var(--st-erro); color:#fff; }
 .pz-ja { color:#D55050; font-weight:700; } .pz-perto { color:#c2622f; font-weight:700; } .pz-semana { background:#FFE599; padding:0 3px; border-radius:2px; }
 button.lk { width:auto; margin:0; padding:0; border:0; background:none; color:var(--m-ac); font:600 11.5px/1.4 Arial, Helvetica, sans-serif; text-decoration:underline;
   text-underline-offset:2px; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -388,7 +388,8 @@ button.cerebro.mini { background:var(--m-ac); border-color:var(--m-ac); color:va
 .pc button.bdg { width:auto; margin:0; padding:1px 7px; border-radius:10px; font:500 10.5px/1.6 Arial, Helvetica, sans-serif; background:#f7f7f9; border:1px solid #ccc; color:#333; }
 .pc button.bdg.bom { background:#d4edda; border-color:#5cb85c; } .pc button.bdg.ruim { background:#fde2e2; border-color:#e57373; }
 .pc button.larga { margin:0; padding:6px; border:0; border-radius:4px; color:#fff; font:700 11.5px/1.3 Arial, Helvetica, sans-serif; }
-.pc button.larga.ok { background:#1E7E34; } .pc button.larga.re { background:#E65100; }
+.pc button.larga.ok { background:#1E7E34; } .pc button.larga.re { background:#E65100; } .pc button.larga.ia { background:#0B6E79; }
+.pc textarea.falta { outline:2px solid #0B6E79; }
 .pc button.pular { margin:0; padding:2px; border:0; background:none; color:var(--m-soft); font:11px/1.3 Arial, Helvetica, sans-serif; text-decoration:underline; }
 .pc .rodape-pc { color:var(--m-soft); font-size:10.5px; }
 /* janelas: a barra de título na sépia da mesa */
