@@ -383,12 +383,19 @@ function desenharSrv() {
     h += '<ul class="dd-docs dd-fontes-srv">' + (s.fontes.length ? s.fontes.map((f) => {
       const nome = f.url ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + esc(f.nome) + '</a>' : esc(f.nome);
       const det = f.estado === 'erro' ? '<span class="msg-erro" title="' + esc(f.erro || '') + '">erro</span>' : f.estado === 'na fila' ? '<span class="suave">na fila</span>'
-        : '<span class="suave" title="' + esc((f.docs || 0) + ' documento(s)' + (f.dono ? ' · de ' + f.dono : '') + (f.verificado ? ' · lido em ' + quando(f.verificado) : '')) + '">' + mil(f.trechos || 0) + '</span>';
+        : '<span class="suave" title="' + esc((f.docs || 0) + ' documento(s)' + (f.dono ? ' · de ' + f.dono : '') + (f.verificado ? ' · lido em ' + quando(f.verificado) : '') +
+          (f.mudou ? ' · o texto mudou pela última vez em ' + quando(f.mudou) : '')) + '">' + mil(f.trechos || 0) + '</span>';
       const tira = f.tipo === 'pagina' ? '<button type="button" class="dd-tira" data-dd-tira-pagina="' + esc(f.id) + '" title="Tirar a página" aria-label="Tirar ' + esc(f.nome) + '">✕</button>' : '';
       return '<li><span class="dd-doc" title="' + esc(f.erro || f.nome) + '">' + (ICONE[f.tipo] || '') + ' ' + nome + '</span>' + det + tira + '</li>';
     }).join('') : '<li class="suave">Nenhuma pasta compartilhada nem página cadastrada.</li>') + '</ul>';
     const rodape = s.rodando ? '<span class="mpa-gira"></span> ' + esc(s.msg || 'lendo') : (s.ultima ? 'lido em ' + quando(s.ultima) + ' · relê a cada ' + s.intervaloMin + ' min' : '');
     h += '<div class="linha dd-srv-rodape"><span class="suave">' + rodape + '</span><button type="button" class="ghost pequeno" id="dd_bt_atualizar"' + (s.rodando ? ' disabled' : '') + '>Atualizar agora</button></div>';
+    if (s.semanal) {
+      // 12/12/2026 (pedido do usuário): toda segunda de manhã o servidor baixa de novo todas as leis
+      const w = s.semanal, mud = w.mudaram || [];
+      h += '<p class="dd-srv-msg suave dd-semanal" title="' + esc(mud.length ? 'Mudaram: ' + mud.join('; ') : '') + '">⚖ Leis: baixadas de novo toda ' + esc(w.dia) + ' às ' + esc(w.hora) +
+        (w.ultima ? ' · última vez em ' + quando(w.ultima) + ' (' + (mud.length ? mud.length + ' mudaram' : 'nenhuma mudou') + (w.erros && w.erros.length ? ', ' + w.erros.length + ' com erro' : '') + ')' : ' · a primeira ainda não rodou') + '</p>';
+    }
     if (s.erro) h += '<p class="dd-srv-msg msg-erro">' + esc(s.erro) + '</p>';
     if (s.erros && s.erros.length) h += '<details class="dd-srv-erros"><summary>' + s.erros.length + ' arquivo(s) não entraram</summary><ul>' +
       s.erros.map((e) => '<li>' + (e.link ? '<a href="' + esc(e.link) + '" target="_blank" rel="noopener">' + esc((e.caminho || '') + e.nome) + '</a>' : esc(e.nome)) + ': ' + esc(e.erro) + '</li>').join('') + '</ul></details>';

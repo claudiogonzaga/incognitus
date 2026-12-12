@@ -90,7 +90,10 @@ navegador → /incognitus/webapp/ia-local/api/diadorim/…   (função do Pages,
 - De hora em hora: lista o que foi compartilhado com a conta (pastas com subpastas, arquivos soltos e os drives
   compartilhados de que ela é membro), baixa só o que mudou, tira o texto, corta em trechos de ~1.100 caracteres e
   guarda os vetores em `~/.diadorim/acervo.sqlite`. O que deixou de ser compartilhado sai na rodada seguinte.
-- Uma vez por dia: relê as páginas. Só endereço público da internet (nada da rede interna). O riscado (`<strike>`,
+- Uma vez por dia: relê as páginas. **Toda segunda às 6h** (hora do Mac; `DIADORIM_SEMANAL="0 06:00"`), baixa de novo
+  todas as leis, sem exceção, e registra quais mudaram; se o Mac estava desligado na hora, faz quando voltar. Na
+  primeira vez, cadastra as 31 leis-base (Constituição, códigos e leis mais usadas, na versão compilada do Planalto;
+  lista `LEIS_BASE`); depois, quem manda na lista é a aba. Só endereço público da internet (nada da rede interna). O riscado (`<strike>`,
   `<s>`, `<del>`) fica de fora. Se o título da página é um código ("L8069"), o nome vira a epígrafe ("LEI Nº 8.069…").
 - Formatos: Google Docs, Planilhas e Apresentações (exportados como texto), .docx, .odt, .pdf com texto (pdftotext; PDF
   digitalizado aparece na lista de erros), .txt, .md, .csv, .html, .rtf. Até 40 MB por arquivo.
@@ -118,3 +121,34 @@ também os caminhos `ia-local/api/diadorim/…` (GET e POST), como já faz com `
 `chat` e `tags`, a aba mostra "o acervo do servidor não respondeu" até que se acrescente essa linha.
 
 Para testar sem o serviço: `python3 servidor/diadorim_acervo.py rodada` (uma rodada e o resumo do acervo).
+
+## O Claude do gabinete (12/12/2026)
+
+`claude_gabinete.py` guarda a chave da Anthropic do promotor e deixa usá-la, pelo Incognitus web, as contas Google
+que ele autorizar. O navegador nunca vê a chave.
+
+```
+navegador → /incognitus/webapp/ia-local/api/claude/…   (função do Pages, a mesma do Qwen)
+  └─ túnel → porteiro (127.0.0.1:11436): POST estado, mensagens, contas, saldo, chaves
+       └─ gabinete (127.0.0.1:11438) → api.anthropic.com (a chave do promotor)
+```
+
+- **Quem usa**: o dono (o e-mail do promotor em `config.json`) e as contas que ele autorizar na janela "Claude do
+  gabinete" (botão "Claude" no alto do Incognitus web). A conta é provada pelo Google: o navegador manda o acesso
+  do Google e o serviço pergunta ao Google de quem é. Quando a função do portal passar a pôr a conta conferida no
+  cabeçalho `X-Incognitus-Conta` (e apagar o que vier do navegador com esse nome), liga-se `"confiar_no_portal": true`
+  em `config.json` e o clique no Google deixa de ser preciso.
+- **Gasto**: cada pedido é medido pelos tokens que a Anthropic devolve × o preço do modelo, em dólar, e debitado da
+  conta de quem pediu (`uso.json`, por mês). Teto mensal por conta (padrão US$ 60; o dono, sem teto).
+- **Saldo** (só o dono vê): a Anthropic não tem serviço que diga o saldo pré-pago. O dono digita o saldo que a página
+  de cobrança mostra; o saldo estimado é esse valor menos o gasto que a Anthropic registrou depois (relatório de custo
+  da API de administração, que pede a chave `sk-ant-admin…`, criada em Console → Settings → Admin keys). O gasto do
+  Graphé, que usa a mesma chave, entra no relatório. Sem a chave de administrador, desconta-se só o que passou por aqui.
+- Pedido sem crédito ("credit balance is too low") volta com a mensagem de que é preciso recarregar a conta.
+
+Instalar: `python3 servidor/claude_gabinete.py configurar` (sem sudo: o e-mail do dono e as chaves) e
+`sudo bash servidor/instalar_claude_gabinete.sh` (o serviço; atualiza o porteiro). As chaves também podem ser postas
+pela janela, entrando com a conta do dono.
+
+**Atenção (portal)**: como no Diadorim, a função do Pages tem de repassar ao túnel também `ia-local/api/claude/…`
+(POST), com a resposta aos pedaços (`application/x-ndjson`), como já faz com `ia-local/api/chat`.

@@ -9,7 +9,9 @@ sem senha"). Fica na frente do Ollama do Mac servidor e só deixa passar quem tr
 
 Só passam três caminhos: POST /api/chat, GET /api/tags e GET /api/version. E, desde 11/12/2026, os do acervo do
 Diadorim (GET /api/diadorim/estado; POST /api/diadorim/busca, /paginas, /paginas/remover e /atualizar), repassados ao
-diadorim_acervo.py (127.0.0.1:11437). Os de administração do Ollama (pull,
+diadorim_acervo.py (127.0.0.1:11437). E, desde 12/12/2026, os do Claude do gabinete (POST /api/claude/estado,
+/mensagens, /contas, /saldo e /chaves), repassados ao claude_gabinete.py (127.0.0.1:11438), que guarda a chave da
+Anthropic e confere a conta de quem pede; a resposta das mensagens volta aos pedaços. Os de administração do Ollama (pull,
 delete, create, push, copy…) não passam. O pedido é refeito só com os campos conhecidos, o modelo tem de estar
 instalado, e o contexto e a saída têm teto.
 
@@ -46,6 +48,8 @@ BATIDA = 10                                         # s entre as linhas em branc
 ACERVO = os.environ.get("QWEN_ACERVO", "127.0.0.1:11437")   # o acervo do Diadorim (diadorim_acervo.py)
 ACERVO_GET = {"/api/diadorim/estado"}
 ACERVO_POST = {"/api/diadorim/busca", "/api/diadorim/paginas", "/api/diadorim/paginas/remover", "/api/diadorim/atualizar"}
+GABINETE = os.environ.get("QWEN_GABINETE", "127.0.0.1:11438")   # o Claude do gabinete (claude_gabinete.py)
+GABINETE_POST = {"/api/claude/estado", "/api/claude/mensagens", "/api/claude/contas", "/api/claude/saldo", "/api/claude/chaves"}
 MAX_FILA = int(os.environ.get("QWEN_MAX_FILA", "4"))  # pedidos de chat ao mesmo tempo (o Ollama atende um por vez)
 OPCOES = {"num_ctx", "num_predict", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "repeat_penalty",
           "repeat_last_n", "seed", "stop", "num_keep"}
@@ -228,6 +232,17 @@ class Porteiro(BaseHTTPRequestHandler):
                 except (OSError, ValueError) as e:
                     code, n = 502, self.json(502, {"error": "o acervo do Diadorim não respondeu neste servidor (" + e.__class__.__name__ + ")"})
                 return
+            if cam in GABINETE_POST:
+                try:
+                    tam = int(self.headers.get("Content-Length") or "-1")
+                except ValueError:
+                    tam = -1
+                if tam < 0 or tam > MAX_CORPO:
+                    self.close_connection = True
+                    code, n = 413, self.json(413, {"error": "pedido grande demais ou sem tamanho"})
+                    return
+                code, n = self.repassar_gabinete(cam, self.rfile.read(tam))
+                return
             if cam != "/api/chat":
                 code, n = 404, self.json(404, {"error": "caminho desconhecido"})
                 return
@@ -334,6 +349,59 @@ class Porteiro(BaseHTTPRequestHandler):
                 pass
             con.close()
         return code, n
+
+
+def _gabinete_repassar(self, cam, corpo):
+    """Repassa ao Claude do gabinete. Resposta JSON (erro, estado) volta inteira; a das mensagens, aos pedaços."""
+    h, p = GABINETE.rsplit(":", 1)
+    con = http.client.HTTPConnection(h, int(p), timeout=1800)
+    cab = {"Content-Type": "application/json"}
+    conta = self.headers.get("X-Incognitus-Conta")   # a conta conferida pela função do portal, se ela a puser
+    if conta:
+        cab["X-Incognitus-Conta"] = conta[:200]
+    try:
+        con.request("POST", cam, body=corpo, headers=cab)
+        r = con.getresponse()
+    except (OSError, http.client.HTTPException) as e:
+        con.close()
+        return 502, self.json(502, {"error": "o Claude do gabinete não respondeu neste servidor (" + e.__class__.__name__ + ")"})
+    if "ndjson" not in (r.getheader("Content-Type") or ""):
+        try:
+            b = r.read(1024 * 1024)
+            obj = json.loads(b or b"{}")
+        except (OSError, ValueError):
+            obj, r.status = {"error": "o Claude do gabinete respondeu algo ilegível"}, 502
+        finally:
+            con.close()
+        return r.status, self.json(r.status, obj)
+    self.send_response(200)
+    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+    self.send_header("Cache-Control", "no-store, no-transform")
+    self.send_header("X-Accel-Buffering", "no")
+    self.send_header("Transfer-Encoding", "chunked")
+    self.send_header("Connection", "close")
+    self.end_headers()
+    self.close_connection = True
+    n, code = 0, 200
+    try:
+        while True:
+            linha = r.readline()   # o gabinete manda uma linha em branco a cada 10 s enquanto o Claude pensa
+            if not linha:
+                break
+            n += len(linha)
+            self.pedaco(linha)
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+    except (BrokenPipeError, ConnectionResetError, socket.timeout):
+        code = 499   # quem pediu desistiu: fechar a conexão faz o gabinete parar o pedido à Anthropic
+    except (OSError, http.client.HTTPException):
+        code = 502
+    finally:
+        con.close()
+    return code, n
+
+
+Porteiro.repassar_gabinete = _gabinete_repassar
 
 
 def servir(endereco, modo, esperado):

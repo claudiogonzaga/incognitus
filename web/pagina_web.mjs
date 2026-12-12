@@ -53,7 +53,7 @@ export default [
   "        <ul id=\"dd_docs\" class=\"dd-docs\"></ul>\n" +
   "        <div class=\"linha\"><button type=\"button\" id=\"dd_bt_docs\" class=\"ghost pequeno\">+ Documentos</button><button type=\"button\" id=\"dd_bt_apagar\" class=\"ghost pequeno\" hidden>Apagar o acervo</button></div>\n" +
   "        <input type=\"file\" id=\"dd_arquivos\" multiple accept=\".docx,.pdf,.txt,.md\" hidden>\n" +
-  "        <p class=\"dica\"><b>Pastas do Drive:</b> compartilhe a pasta com o e-mail do Diadorim (acima), como faria com um colega; ele lê as subpastas e relê tudo de hora em hora. O que deixar de ser compartilhado sai do acervo. <b>Páginas</b> (leis, Constituição): cole o endereço; ele relê uma vez por dia e deixa de fora o texto riscado (revogado).</p>\n" +
+  "        <p class=\"dica\"><b>Pastas do Drive:</b> compartilhe a pasta com o e-mail do Diadorim (acima), como faria com um colega; ele lê as subpastas e relê tudo de hora em hora. O que deixar de ser compartilhado sai do acervo. <b>Leis e páginas</b>: a Constituição e as leis mais usadas já vêm cadastradas (versão compilada do Planalto); cole o endereço para pôr outra. Toda segunda, às 6h, o servidor baixa de novo todas elas (e confere uma vez por dia); o texto riscado (revogado) fica de fora.</p>\n" +
   "        <p class=\"dica\"><b>Só neste navegador:</b> arquivos (.docx, .pdf com texto, .txt) que você põe aqui ou arrasta; são anonimizados antes de entrar e não saem deste navegador.</p>\n" +
   "        <p class=\"dica\">À IA vão a sua pergunta, anonimizada, e os trechos mais parecidos com ela. Para as IAs da nuvem, os trechos das pastas também são anonimizados antes; para o Qwen do servidor, vão como estão, porque ele roda no mesmo Mac do acervo.</p>\n" +
   "      </aside>\n" +
@@ -71,5 +71,26 @@ export default [
  [
   "<script src=\"niveis.js\"></script>\n",
   "<script src=\"niveis.js\"></script>\n<script src=\"diadorim.js\"></script>\n"
+ ],
+ // Claude do gabinete (12/12/2026, gabinete.js): o botão no alto (só para quem está autorizado), a IA no ⚙, a janela e o script
+ [
+  "    <button id=\"bt_assinar\" ",
+  "    <button id=\"bt_gabinete\" class=\"ghost pequeno com-icone\" hidden title=\"Claude do gabinete: gasto, contas e saldo\"><svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M12 2l2.4 6.9H21l-5.3 4.1 2 6.9L12 15.8 6.3 19.9l2-6.9L3 8.9h6.6z\"/></svg>Claude</button>\n    <button id=\"bt_assinar\" "
+ ],
+ [
+  "    <option value=\"anthropic\">Anthropic (Claude)</option>\n",
+  "    <option value=\"gabinete\">Claude do gabinete (chave do servidor)</option>\n    <option value=\"anthropic\">Anthropic (Claude), com a sua chave</option>\n"
+ ],
+ [
+  "  <p id=\"ia_onde\" class=\"dica ia-da-chave\"></p>\n",
+  "  <p id=\"ia_onde\" class=\"dica ia-da-chave\"></p>\n  <div id=\"ia_gabinete\" class=\"gb-curto\" hidden></div>\n"
+ ],
+ [
+  "<dialog id=\"dlg_porteiro\">\n",
+  "<dialog id=\"dlg_gabinete\" class=\"gb-dlg\">\n  <div class=\"linha topo\"><h2>Claude do gabinete</h2><button type=\"button\" id=\"bt_gb_fechar\" class=\"ghost pequeno\">Fechar</button></div>\n  <div id=\"gb_corpo\"></div>\n</dialog>\n\n<dialog id=\"dlg_porteiro\">\n"
+ ],
+ [
+  "<script src=\"diadorim.js\"></script>\n",
+  "<script src=\"diadorim.js\"></script>\n<script src=\"gabinete.js\"></script>\n"
  ]
 ];

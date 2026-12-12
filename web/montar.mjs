@@ -32,6 +32,8 @@ copiar(path.join(aqui, 'web.css'), path.join(saida, 'web.css'));
 copiar(path.join(aqui, 'niveis.js'), path.join(saida, 'niveis.js'));
 // só da web: Diadorim, o agente que responde pelo acervo do gabinete (02/12/2026)
 copiar(path.join(aqui, 'diadorim.js'), path.join(saida, 'diadorim.js'));
+// só da web: o Claude do gabinete (12/12/2026): a chave do promotor no servidor, as contas que ele autorizar, o saldo
+copiar(path.join(aqui, 'gabinete.js'), path.join(saida, 'gabinete.js'));
 // só da web: a Mesa sincronizada com uma planilha do Google (09/12/2026): as regras (sinc_nucleo.js) e o transporte (sinc.js)
 copiar(path.join(aqui, 'sinc_nucleo.js'), path.join(saida, 'sinc_nucleo.js'));
 copiar(path.join(aqui, 'sinc.js'), path.join(saida, 'sinc.js'));

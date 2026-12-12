@@ -2163,6 +2163,9 @@ async function enviarIa(corpo, mapaObj, aceitos, m, ia) {
   let r;
   if (prov === 'anthropic') {
     r = await invoke('ia_enviar', { corpo: JSON.stringify(corpo), cabecalhos: { 'anthropic-version': '2023-06-01' } });
+  } else if ((SkiaIas.PROVEDORES[prov] || {}).formato === 'anthropic') {
+    // o Claude do gabinete (12/12/2026, só na web): o pedido vai no formato da Anthropic, pelo servidor, que põe a chave
+    r = await invoke('ia_enviar', { corpo: JSON.stringify(corpo), cabecalhos: {}, provedor: prov });
   } else {
     // o Qwen do servidor: o endereço vai junto (no aplicativo, o Rust manda para ele; na web, a rota do portal)
     const extra = prov === 'local' ? { endereco: ia.endereco || '' } : {};
@@ -2208,7 +2211,7 @@ async function rodarMpa(mapa) {
   return trabalharMpa(mapa, m, async () => {
     const ia = escolhaIa(), P = SkiaIas.PROVEDORES[ia.provedor];
     const sit = await invoke('ia_situacao');
-    if (!((sit.chaves || {})[ia.provedor] || (ia.provedor === 'anthropic' ? sit.chave : {})).guardada) {
+    if (!P.semChave && !((sit.chaves || {})[ia.provedor] || (ia.provedor === 'anthropic' ? sit.chave : {})).guardada) {
       abrirEscolhaIa(mapa); throw new Error('Falta a chave ' + P.da + ': guarde-a no ⚙ ao lado do 🧠 Gerar minuta.');
     }
     if (!estado.ajustes.iaPrompt) { abrirAjustes('ia'); throw new Error('Falta o prompt: escolha um arquivo, escreva-o ou cole o link do Google Docs nas Configurações.'); }
@@ -2254,7 +2257,7 @@ async function rodarMpa(mapa) {
       { type: 'text', text: 'AUTOS ANONIMIZADOS (Incognitus)\n\n' + autos, cache_control: { type: 'ephemeral' } },
       { type: 'text', text: MPA_TAREFA_ANALISE }] };
     const base = { model: modelo, max_tokens: MPA_MAX_TOKENS, system: sis.texto };
-    if (ia.provedor === 'anthropic' && ia.esforco) base.output_config = { effort: ia.esforco };
+    if ((ia.provedor === 'anthropic' || P.formato === 'anthropic') && ia.esforco) base.output_config = { effort: ia.esforco };
     if (sis.livro) base.tools = sis.livro.pasta ? [FERRAMENTA_BUSCAR_MODELOS, FERRAMENTA_LER_MODELO] : [FERRAMENTA_LER_MODELO];
     const ctx = { mapaObj, aceitos: new Set(), m, livro: sis.livro, tok, usd: 0, modelos: [], leituras: 0, etapa: '', ia };
     m.conv = { base, msgs: [user1], ctx, mapaJson, avisos, extras, prompt, modelo, analise: '', minuta: '', suspensa: '', proximo: '', rA: null, rM: null };
@@ -2656,13 +2659,19 @@ async function desenharEscolhaIa() {
   $('ia_esf').innerHTML = P.esforcos.map((x) => '<option value="' + x + '">' + SkiaIas.ESFORCOS[x] + '</option>').join('');
   $('ia_esf').value = SkiaIas.normalizar({ provedor: prov, esforco: esf }).esforco;
   $('ia_esf_linha').hidden = !P.esforcos.length;
-  $('ia_esf_dica').textContent = prov === 'anthropic' ? 'Mais esforço: a IA pensa mais antes de responder (mais demorado e mais caro). Alto é o do Graphé.'
+  const claude = prov === 'anthropic' || P.formato === 'anthropic';
+  $('ia_esf_dica').textContent = claude ? 'Mais esforço: a IA pensa mais antes de responder (mais demorado e mais caro). Alto é o do Graphé.'
     : prov === 'openai' ? 'Vale nos modelos que raciocinam (GPT-5, o3, o4…); nos outros é ignorado.'
     : prov === 'gemini' ? 'O Gemini só tem dois níveis: baixo e alto.' : '';
   $('ia_chave_rot').textContent = 'Chave ' + P.da;
   $('ia_chave2').placeholder = P.formaChave;
   $('ia_onde').textContent = 'Crie a chave em ' + P.ondeChave + '. Ela fica no chaveiro do sistema, nunca num arquivo.';
-  $('ia_aviso').hidden = prov === 'anthropic';
+  $('ia_aviso').hidden = claude;
+  // sem chave nesta tela (o Qwen do servidor, o Claude do gabinete): as linhas da chave somem; o painel do gabinete é da web
+  document.querySelectorAll('#dlg_ia .ia-da-chave').forEach((el) => { el.hidden = !!P.semChave; });
+  $('bt_ia_listar').hidden = !!P.semChave && prov !== 'local';
+  if (window.IncognitusGabinete) window.IncognitusGabinete.naJanelaDaIa(prov);
+  if (P.semChave) return;
   try {
     const s = await invoke('ia_situacao'), k = (s.chaves || {})[prov] || (prov === 'anthropic' ? s.chave : { guardada: false });
     $('ia_chave2_sit').textContent = k.guardada ? '— guardada (' + k.fim + ')' : '— nenhuma guardada';

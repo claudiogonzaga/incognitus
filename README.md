@@ -225,6 +225,13 @@ e cola os pedaços.
   continuam valendo, como complemento (os dois entram alternados). Para uma IA da nuvem, cada trecho das pastas e o nome
   do documento passam antes pelo motor; os das páginas, não. O acervo do servidor é um só para todos os convidados.
   Instalação: `servidor/LEIA-ME.md`. O OneDrive fica para depois.
+  Toda segunda às 6h o servidor baixa de novo todas as leis (12/12/2026); as 31 leis-base (Constituição, códigos e as
+  leis mais usadas, na versão compilada do Planalto) entram sozinhas na primeira vez.
+- **Claude do gabinete** (12/12/2026, só na web, `web/gabinete.js` e `servidor/claude_gabinete.py`): a chave da
+  Anthropic do promotor fica no servidor e é usada, pela conta Google de cada um, pelas contas que ele autorizar (o 🧠
+  Melhor Próximo Ato saiu da planilha do Graphé e passou a ser feito aqui). A IA "Claude do gabinete" aparece no ⚙ do 🧠
+  e no Diadorim; a janela "Claude" (no alto) mostra o gasto do mês e o teto de quem usa e, para o promotor, o saldo
+  estimado da Anthropic, as contas autorizadas e as chaves. Valores em dólar. Instalação: `servidor/LEIA-ME.md`.
 - **Sobre** (19/11/2026): o botão ao lado das Configurações explica, pelos conceitos da LGPD (arts. 5º, III e XI, 12 e
   13, § 4º), o que é anonimização e pseudonimização, o que o Incognitus faz (pseudonimização, com o mapa guardado à
   parte) e os limites dele.

@@ -114,3 +114,19 @@ main#aba_diadorim { max-width:1300px; grid-template-columns:minmax(0, 1fr); padd
 .ml.so-planilha { opacity: .82; }
 .ml.so-planilha .num { font-style: italic; }
 .pc a.ac { text-decoration: none; display: inline-flex; align-items: center; }
+
+/* o Claude do gabinete (12/12/2026) */
+.gb-dlg { width:min(760px, 94vw); }
+.gb-dlg .linha.topo > #bt_gb_fechar { flex:none; width:auto; }
+.gb-dlg h3 { margin:18px 0 6px; font:600 14px/1.3 var(--romana); letter-spacing:.04em; }
+.gb-conta { margin:4px 0 10px; }
+.gb-selo { font-size:11px; padding:1px 6px; border:1px solid var(--border); border-radius:10px; }
+.gb-saldo { font-size:18px; margin:4px 0; }
+.gb-linha { margin:8px 0; flex-wrap:wrap; }
+.gb-linha > input { flex:1 1 260px; min-width:0; }
+.gb-linha > button, .gb-linha > .gb-link { flex:none; }
+.gb-link { font-size:12px; align-self:center; }
+.gb-tabela { width:100%; border-collapse:collapse; font-size:13px; }
+.gb-tabela th, .gb-tabela td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--border); }
+.gb-tabela .gb-cota { width:90px; }
+.gb-curto .dica { margin:6px 0; }

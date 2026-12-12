@@ -12,6 +12,11 @@ compartilha a pasta com o e-mail dele, como faria com um colega. Este serviço, 
     rodada seguinte;
   - uma vez por dia, relê as páginas da internet cadastradas (Planalto, Constituição…). Nas páginas, o texto riscado
     (<strike>, <s>, <del>: o dispositivo revogado, no padrão do Planalto) fica de fora;
+  - toda SEGUNDA-FEIRA DE MANHÃ (6h, hora deste Mac), baixa de novo TODAS as leis, sem exceção, e registra quais
+    mudaram (12/12/2026, pedido do usuário: "o Diadorim deve ser capaz de buscar a lei atualizada… pelo menos uma vez
+    por semana. Segunda-feira de manhã atualiza tudo"). Se o Mac estava desligado na hora, faz assim que voltar.
+    Na primeira vez que sobe, cadastra as leis-base (LEIS_BASE: a Constituição e os códigos e leis que a Promotoria mais
+    usa, na versão compilada do Planalto); dali em diante, quem manda na lista é a aba;
   - responde à busca: a pergunta (já anonimizada pelo navegador) → os trechos mais parecidos, com o documento e o link.
 
 Fica atrás do porteiro (porteiro_qwen.py repassa /api/diadorim/* a 127.0.0.1:11437): só a função do portal, que confere
@@ -29,6 +34,7 @@ conta do Diadorim; nunca mostrado), acervo.sqlite, logs/.
 Biblioteca padrão do Python 3.9; o numpy, se houver, deixa a busca mais rápida. PDF: pdftotext (poppler) ou pypdf.
 """
 import base64
+import datetime
 import hashlib
 import html
 import html.parser
@@ -66,6 +72,41 @@ OLLAMA = urllib.parse.urlsplit(os.environ.get("DIADORIM_OLLAMA") or "http://127.
 EMBED = os.environ.get("DIADORIM_EMBED", "bge-m3")
 INTERVALO = int(os.environ.get("DIADORIM_INTERVALO", "3600"))            # s entre as rodadas do Drive
 INTERVALO_PAGINAS = int(os.environ.get("DIADORIM_PAGINAS", "86400"))     # s entre as releituras das páginas
+SEMANAL = os.environ.get("DIADORIM_SEMANAL", "0 06:00")                  # dia da semana (0 = segunda) e hora da releitura geral
+PLANALTO = "https://www.planalto.gov.br/ccivil_03/"
+LEIS_BASE = [   # (nome, endereço) — a versão compilada do Planalto, com o texto revogado riscado
+    ("Constituição Federal", "constituicao/constituicao.htm"),
+    ("Código Penal (Decreto-Lei 2.848/1940)", "decreto-lei/del2848compilado.htm"),
+    ("Código de Processo Penal (Decreto-Lei 3.689/1941)", "decreto-lei/del3689compilado.htm"),
+    ("Código Civil (Lei 10.406/2002)", "leis/2002/l10406compilada.htm"),
+    ("Código de Processo Civil (Lei 13.105/2015)", "_ato2015-2018/2015/lei/l13105.htm"),
+    ("LINDB (Decreto-Lei 4.657/1942)", "decreto-lei/del4657compilado.htm"),
+    ("Estatuto da Criança e do Adolescente (Lei 8.069/1990)", "leis/l8069.htm"),
+    ("Lei 13.431/2017 (escuta especializada e depoimento especial)", "_ato2015-2018/2017/lei/l13431.htm"),
+    ("Lei Henry Borel (Lei 14.344/2022)", "_ato2019-2022/2022/lei/l14344.htm"),
+    ("Lei Maria da Penha (Lei 11.340/2006)", "_ato2004-2006/2006/lei/l11340.htm"),
+    ("Lei dos Juizados Especiais (Lei 9.099/1995)", "leis/l9099.htm"),
+    ("Lei de Execução Penal (Lei 7.210/1984)", "leis/l7210.htm"),
+    ("Lei de Drogas (Lei 11.343/2006)", "_ato2004-2006/2006/lei/l11343.htm"),
+    ("Estatuto do Desarmamento (Lei 10.826/2003)", "leis/2003/l10.826.htm"),
+    ("Lei das Organizações Criminosas (Lei 12.850/2013)", "_ato2011-2014/2013/lei/l12850.htm"),
+    ("Lei dos Crimes Hediondos (Lei 8.072/1990)", "leis/l8072.htm"),
+    ("Lei de Abuso de Autoridade (Lei 13.869/2019)", "_ato2019-2022/2019/lei/l13869.htm"),
+    ("Código de Trânsito Brasileiro (Lei 9.503/1997)", "leis/l9503compilado.htm"),
+    ("Lei dos Crimes Ambientais (Lei 9.605/1998)", "leis/l9605.htm"),
+    ("Política Nacional do Meio Ambiente (Lei 6.938/1981)", "leis/l6938.htm"),
+    ("Código Florestal (Lei 12.651/2012)", "_ato2011-2014/2012/lei/l12651.htm"),
+    ("SNUC (Lei 9.985/2000)", "leis/l9985.htm"),
+    ("Parcelamento do Solo Urbano (Lei 6.766/1979)", "leis/l6766.htm"),
+    ("Lei de Improbidade Administrativa (Lei 8.429/1992)", "leis/l8429.htm"),
+    ("Lei de Licitações e Contratos (Lei 14.133/2021)", "_ato2019-2022/2021/lei/l14133.htm"),
+    ("Lei de Acesso à Informação (Lei 12.527/2011)", "_ato2011-2014/2011/lei/l12527.htm"),
+    ("LGPD (Lei 13.709/2018)", "_ato2015-2018/2018/lei/l13709.htm"),
+    ("Código de Defesa do Consumidor (Lei 8.078/1990)", "leis/l8078compilado.htm"),
+    ("Estatuto da Pessoa Idosa (Lei 10.741/2003)", "leis/2003/l10.741.htm"),
+    ("Estatuto da Pessoa com Deficiência (Lei 13.146/2015)", "_ato2015-2018/2015/lei/l13146.htm"),
+    ("Lei Orgânica Nacional do Ministério Público (Lei 8.625/1993)", "leis/l8625.htm"),
+]
 TRECHO, SOBRA, MAX_TRECHOS_DOC, LOTE = 1100, 150, 3000, 16
 MAX_ARQUIVO = 40 * 1024 * 1024
 MAX_PAGINA = 15 * 1024 * 1024
@@ -107,6 +148,7 @@ def db():
     CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, fonte TEXT, nome TEXT, caminho TEXT, link TEXT, modificado TEXT,
         hash TEXT, ntrechos INTEGER DEFAULT 0, erro TEXT, modelo TEXT);
     CREATE TABLE IF NOT EXISTS trechos (doc TEXT, i INTEGER, texto TEXT, vetor BLOB, PRIMARY KEY (doc, i));
+    CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
     """)
     return c
 
@@ -511,6 +553,7 @@ def buscar(pergunta, n):
 
 # ── a rodada: o Drive e as páginas ──────────────────────────────────────────────────────────────────────────────────
 situacao = {"rodando": False, "ultima": "", "msg": "", "erro": "", "proxima": 0.0}
+_mudaram = []   # as páginas (leis) cujo texto mudou nesta rodada
 _rodada_trava = threading.Lock()
 _acordar = threading.Event()
 
@@ -520,8 +563,13 @@ def indexar(doc_id, fonte, nome, caminho, link, modificado, texto):
     h = hashlib.sha256(texto.encode("utf-8", "replace")).hexdigest()
     ant = sql("SELECT hash, ntrechos, modelo FROM docs WHERE id = ?", (doc_id,), um=True)
     if ant and ant[0] == h and ant[2] == EMBED:
-        sql("UPDATE docs SET fonte=?, nome=?, caminho=?, link=?, modificado=?, erro=NULL WHERE id=?", (fonte, nome, caminho, link, modificado, doc_id))
+        if doc_id.startswith("P:"):   # página igual: "modificado" guarda quando o texto mudou pela última vez
+            sql("UPDATE docs SET fonte=?, nome=?, caminho=?, link=?, erro=NULL WHERE id=?", (fonte, nome, caminho, link, doc_id))
+        else:
+            sql("UPDATE docs SET fonte=?, nome=?, caminho=?, link=?, modificado=?, erro=NULL WHERE id=?", (fonte, nome, caminho, link, modificado, doc_id))
         return ant[1]
+    if ant and ant[0] and doc_id.startswith("P:"):
+        _mudaram.append(nome)
     trechos = cortar(texto)
     rotulo = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", nome)
     vs = vetores([rotulo + ". " + t for t in trechos])
@@ -729,15 +777,21 @@ def rodada_paginas(forcar=False):
             registrar("página com erro:", pid, str(e)[:120])
 
 
-def rodada(forcar_paginas=False):
+def rodada(forcar_paginas=False, semanal=False):
     if not _rodada_trava.acquire(blocking=False):
-        return
-    situacao.update(rodando=True, erro="", msg="começando")
+        return False
+    situacao.update(rodando=True, erro="", msg="releitura semanal de todas as leis" if semanal else "começando")
+    del _mudaram[:]
     try:
         try:
-            rodada_paginas(forcar_paginas)
+            rodada_paginas(forcar_paginas or semanal)
         except Exception as e:
             situacao["erro"] = "páginas: " + str(e)
+        if semanal:
+            erros = [r[0] for r in sql("SELECT nome FROM fontes WHERE tipo = 'pagina' AND estado = 'erro'")]
+            meta_gravar("semanal", json.dumps({"quando": agora(), "marca": marca_semanal().isoformat(), "mudaram": list(_mudaram),
+                                               "erros": erros, "leis": sql("SELECT COUNT(*) FROM paginas", um=True)[0]}, ensure_ascii=False))
+            registrar("releitura semanal:", len(_mudaram), "lei(s) mudaram;", len(erros), "com erro")
         if ler_json("token.json"):
             try:
                 rodada_drive()
@@ -749,20 +803,77 @@ def rodada(forcar_paginas=False):
     finally:
         situacao.update(rodando=False, msg="", proxima=time.time() + INTERVALO)
         _rodada_trava.release()
+    return True
+
+
+# ── a segunda-feira de manhã ────────────────────────────────────────────────────────────────────────────────────────
+def meta_ler(k):
+    r = sql("SELECT v FROM meta WHERE k = ?", (k,), um=True)
+    return r[0] if r else None
+
+
+def meta_gravar(k, v):
+    sql("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (k, v))
+
+
+def _semanal_cfg():
+    m = re.match(r"\s*([0-6])\s+(\d{1,2}):(\d{2})\s*$", SEMANAL)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (0, 6, 0)
+
+
+def marca_semanal(ref=None):
+    """A última "segunda às 6h" (ou o que DIADORIM_SEMANAL disser) que já passou, na hora local deste Mac."""
+    dia, h, mi = _semanal_cfg()
+    ref = ref or datetime.datetime.now()
+    m = (ref - datetime.timedelta(days=(ref.weekday() - dia) % 7)).replace(hour=h, minute=mi, second=0, microsecond=0)
+    return m if m <= ref else m - datetime.timedelta(days=7)
+
+
+def semanal_devida():
+    ult = meta_ler("semanal")
+    try:
+        feita = json.loads(ult)["marca"] if ult else ""
+    except (ValueError, KeyError):
+        feita = ""
+    return feita < marca_semanal().isoformat()
+
+
+def segundos_ate_a_proxima():
+    prox = marca_semanal() + datetime.timedelta(days=7)
+    return max(30, (prox - datetime.datetime.now()).total_seconds())
+
+
+def semear_leis_base():
+    """Na primeira vez, as leis-base entram na lista. Depois, a lista é de quem usa a aba (o que tirar não volta)."""
+    if meta_ler("leis_base"):
+        return
+    for nome, cam in LEIS_BASE:
+        url = PLANALTO + cam
+        sql("INSERT OR IGNORE INTO paginas (id, url, nome, criado, lido) VALUES (?, ?, ?, ?, 0)", (id_pagina(url), url, nome, agora()))
+    meta_gravar("leis_base", agora())
+    registrar("leis-base cadastradas:", len(LEIS_BASE))
 
 
 def laco():
+    semear_leis_base()
     while True:
         forcar = _acordar.is_set()
         _acordar.clear()
-        rodada(forcar_paginas=forcar)
-        _acordar.wait(INTERVALO)
+        if semanal_devida():
+            if not rodada(semanal=True):
+                time.sleep(60)
+                continue
+        else:
+            rodada(forcar_paginas=forcar)
+        _acordar.wait(min(INTERVALO, segundos_ate_a_proxima()))
 
 
 # ── o servidor (só o porteiro fala com ele) ─────────────────────────────────────────────────────────────────────────
 def estado_publico():
     fontes = [{"id": r[0], "tipo": r[1], "nome": r[2], "url": r[3], "dono": r[4], "estado": r[5], "erro": r[6], "docs": r[7],
-               "trechos": r[8], "verificado": r[9]} for r in sql("SELECT id, tipo, nome, url, dono, estado, erro, docs, trechos, verificado FROM fontes ORDER BY tipo, nome")]
+               "trechos": r[8], "verificado": r[9], "mudou": r[10] or ""}
+              for r in sql("SELECT f.id, f.tipo, f.nome, f.url, f.dono, f.estado, f.erro, f.docs, f.trechos, f.verificado, "
+                           "CASE WHEN f.tipo = 'pagina' THEN d.modificado END FROM fontes f LEFT JOIN docs d ON d.id = f.id ORDER BY f.tipo, f.nome")]
     # páginas cadastradas que ainda não foram lidas
     lidas = {f["id"] for f in fontes}
     for pid, url, nome in sql("SELECT id, url, nome FROM paginas"):
@@ -772,7 +883,20 @@ def estado_publico():
     tot = sql("SELECT COUNT(*), COALESCE(SUM(ntrechos), 0) FROM docs WHERE erro IS NULL", um=True)
     return {"email": conta_email(), "autorizado": bool(ler_json("token.json")), "modelo": EMBED, "fontes": fontes,
             "docs": tot[0], "trechos": tot[1], "erros": erros, "rodando": situacao["rodando"], "msg": situacao["msg"],
-            "erro": situacao["erro"], "ultima": situacao["ultima"], "intervaloMin": INTERVALO // 60}
+            "erro": situacao["erro"], "ultima": situacao["ultima"], "intervaloMin": INTERVALO // 60,
+            "semanal": semanal_publico()}
+
+
+def semanal_publico():
+    dia, h, mi = _semanal_cfg()
+    try:
+        ult = json.loads(meta_ler("semanal") or "{}")
+    except ValueError:
+        ult = {}
+    prox = marca_semanal() + datetime.timedelta(days=7)
+    return {"dia": ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"][dia], "hora": "%02d:%02d" % (h, mi),
+            "ultima": ult.get("quando", ""), "mudaram": ult.get("mudaram", []), "erros": ult.get("erros", []), "leis": ult.get("leis", 0),
+            "proxima": prox.strftime("%Y-%m-%dT%H:%M:%S")}
 
 
 def id_pagina(url):
@@ -861,6 +985,7 @@ def main():
         return
     CON = db()
     if cmd == "rodada":
+        semear_leis_base()
         rodada(forcar_paginas=True)
         print(json.dumps(estado_publico(), ensure_ascii=False, indent=1))
         return

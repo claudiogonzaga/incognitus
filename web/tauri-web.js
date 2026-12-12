@@ -498,8 +498,25 @@ async function anthropicStream(chave, corpo, cabecalhos) {
     body: JSON.stringify(pedido),
   });
   if (!r.ok) throw await lerErro(r);
-  const leitor = r.body.getReader(), dec = new TextDecoder();
-  let buf = '', msg = null;
+  const leitor = r.body.getReader(), dec = new TextDecoder(), ac = acumuladorAnthropic();
+  let buf = '';
+  while (true) {
+    const { value, done } = await leitor.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let k;
+    while ((k = buf.indexOf('\n\n')) >= 0) {
+      const ev = buf.slice(0, k); buf = buf.slice(k + 2);
+      const dados = ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+      if (dados) ac.tratar(JSON.parse(dados));
+    }
+  }
+  return ac.fim();
+}
+/** Remonta a mensagem da Anthropic a partir dos eventos do streaming (o direto, com a chave de quem usa, e o do Claude
+ *  do gabinete, que chega do servidor um evento por linha). */
+function acumuladorAnthropic() {
+  let msg = null;
   const blocos = [], parciais = {};
   const tratar = (ev) => {
     if (ev.type === 'message_start') { msg = ev.message; msg.content = []; }
@@ -518,20 +535,54 @@ async function anthropicStream(chave, corpo, cabecalhos) {
       msg.usage = Object.assign(msg.usage || {}, ev.usage || {});
     } else if (ev.type === 'error') throw 'A Anthropic devolveu um erro no meio da resposta: ' + ((ev.error && ev.error.message) || 'sem detalhe');
   };
+  const fim = () => {
+    if (!msg) throw 'A Anthropic fechou a conexão sem resposta.';
+    if (!msg.stop_reason) throw 'A resposta do Claude veio cortada: a conexão terminou antes do fim. Tente de novo.';
+    msg.content = blocos.filter(Boolean);
+    return msg;
+  };
+  return { tratar, fim };
+}
+
+// O Claude do gabinete (12/12/2026, pedido do usuário: as contas que o promotor autorizar usam, pela conta Google delas,
+// a chave da Anthropic dele, que fica no servidor): o pedido (já conferido pelo porteiro da janela, anonimizado) vai pela
+// rota do portal ao servidor, que confere a conta, põe a chave, debita o gasto e devolve os eventos um por linha. A conta
+// vai provada pelo acesso do Google (o servidor pergunta ao Google de quem é); o navegador não vê a chave.
+async function pedirGabinete(caminho, corpoTexto) {
+  let r;
+  try {
+    r = await fetch(URL_LOCAL + 'claude/' + caminho, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: corpoTexto });
+  } catch (e) { throw 'O servidor do Claude do gabinete não respondeu (' + ((e && e.message) || e) + '). Confira a internet e tente de novo.'; }
+  if (r.status === 401 || r.status === 403 || !/json/.test(r.headers.get('content-type') || '')) {
+    let j = null;
+    try { j = await r.clone().json(); } catch (e) { j = null; }
+    if (!j || !j.error) throw 'A sessão do portal expirou: recarregue a página e entre de novo.';
+  }
+  return r;
+}
+async function iaGabinete(corpo, t0, tentou) {
+  const tok = google.acesso && Date.now() < google.vale ? google.acesso : (google.contaAcesso && Date.now() < google.contaVale ? google.contaAcesso : '');
+  const r = await pedirGabinete('mensagens', '{"google":' + JSON.stringify(tok) + ',"pedido":' + corpo + '}');
+  if (!/ndjson/.test(r.headers.get('content-type') || '')) {
+    const j = await r.json().catch(() => ({}));
+    if (j.confirmar && !tentou) {   // a conta ainda não foi provada: o login do Google (só "openid email") e de novo
+      await googleEntrarConta();
+      return iaGabinete(corpo, t0, true);
+    }
+    throw 'Claude do gabinete: ' + String(j.error || ('o servidor respondeu ' + r.status)).slice(0, 400);
+  }
+  const leitor = r.body.getReader(), dec = new TextDecoder(), ac = acumuladorAnthropic();
+  let buf = '';
+  const linha = (l) => { l = l.trim(); if (l) ac.tratar(JSON.parse(l)); };   // a linha em branco é o sinal de vida
   while (true) {
     const { value, done } = await leitor.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
     let k;
-    while ((k = buf.indexOf('\n\n')) >= 0) {
-      const ev = buf.slice(0, k); buf = buf.slice(k + 2);
-      const dados = ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
-      if (dados) tratar(JSON.parse(dados));
-    }
+    while ((k = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, k); buf = buf.slice(k + 1); linha(l); }
   }
-  if (!msg) throw 'A Anthropic fechou a conexão sem resposta.';
-  msg.content = blocos.filter(Boolean);
-  return msg;
+  linha(buf + dec.decode());
+  return { json: ac.fim(), ms: Date.now() - t0, code: 200, tentativas: 1, quedas: 0 };
 }
 // O Qwen do servidor (26/11/2026, pedido do usuário: "usar o Qwen deste Mac"): pela rota da função do portal
 // (/incognitus/webapp/ia-local), que confere a sessão de convidado e repassa ao túnel com o segredo. O navegador não vê
@@ -591,6 +642,7 @@ async function modelosLocal() {
 
 async function iaEnviar({ corpo, cabecalhos, provedor }) {
   if (provedor === 'local') return iaLocal(corpo, Date.now());
+  if (provedor === 'gabinete') return iaGabinete(corpo, Date.now());
   const prov = provedor || 'anthropic', chave = await lerChaveIa(prov), t0 = Date.now();
   if (!chave) throw 'Falta a chave ' + ({ anthropic: 'da Anthropic', openai: 'da OpenAI', gemini: 'do Google (Gemini)', deepinfra: 'da DeepInfra' }[prov] || prov) + '.';
   const pedido = JSON.parse(corpo);
@@ -623,7 +675,7 @@ const ESCOPO_ARQUIVOS = 'https://www.googleapis.com/auth/drive.file';
 // 09/12/2026 (a planilha sincronizada): o e-mail entra no pedido ("openid email") só para conferir que o acesso é da
 // MESMA conta que entrou no portal — o Google não lê nem grava nada com ele.
 const ESCOPOS = ESCOPO_ARQUIVOS + ' openid email';
-const google = { cliente: null, lido: false, acesso: null, vale: 0, email: '', sessao: '', chavePicker: null, chaveConta: null };
+const google = { cliente: null, lido: false, acesso: null, vale: 0, email: '', sessao: '', chavePicker: null, chaveConta: null, contaAcesso: null, contaVale: 0 };
 async function clienteGoogle() {
   if (!google.lido) {
     try {
@@ -668,6 +720,21 @@ async function googleEntrar() {
   return { email };
 }
 const acessoVale = () => !!google.acesso && Date.now() < google.vale;
+/** Só a prova da conta (12/12/2026, o Claude do gabinete): "openid email", sem o Drive. Vale cerca de 1 hora. */
+async function googleEntrarConta() {
+  const cliente = await clienteGoogle();
+  if (!cliente) throw 'O login do Google não está disponível nesta página.';
+  const oauth2 = await gis();
+  const t = await new Promise((ok, falha) => {
+    const tc = oauth2.initTokenClient({ client_id: cliente, scope: 'openid email', hint: google.sessao && google.sessao !== 'local' ? google.sessao : undefined,
+      callback: (r) => (r && r.access_token ? ok(r) : falha('O Google não confirmou a conta.')),
+      error_callback: (e) => falha(e && e.type === 'popup_failed_to_open' ? 'O navegador barrou a janela do Google: libere os pop-ups deste site, ou confirme a conta em ⚙ da IA → Claude do gabinete.'
+        : e && e.type === 'popup_closed' ? 'A janela do Google foi fechada antes de confirmar a conta.' : 'O login do Google falhou.') });
+    tc.requestAccessToken({ prompt: '' });
+  });
+  google.contaAcesso = t.access_token; google.contaVale = Date.now() + (Math.max(60, +t.expires_in || 3600) - 60) * 1000;
+  return true;
+}
 async function googleDocsEnviar({ caminho, existente }) {
   const a = await arq(caminho);
   if (!a || !/\.docx$/i.test(a.nome)) throw 'só mando ao Google Docs um .docx que já foi gravado';
@@ -756,6 +823,15 @@ window.IncognitusGoogle = {
   info: async () => { await clienteGoogle(); return { cliente: google.cliente, sessao: google.sessao, chavePicker: google.chavePicker, email: google.email }; },
   ler: contaLer,
   gravar: contaGravar,
+  entrarConta: googleEntrarConta,
+  /** O Claude do gabinete: um pedido de administração ou de estado ao servidor, com a prova da conta. */
+  gabinete: async (caminho, obj) => {
+    const tok = acessoVale() ? google.acesso : (google.contaAcesso && Date.now() < google.contaVale ? google.contaAcesso : '');
+    const r = await pedirGabinete(caminho, JSON.stringify(Object.assign({}, obj || {}, { google: tok })));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw String(j.error || ('o servidor respondeu ' + r.status));
+    return j;
+  },
 };
 
 // ── as janelas de diálogo (no lugar das do sistema) ──────────────────────────────────────────────────────────────
