@@ -66,7 +66,7 @@
       <button id="ac_gerar" class="ghost pequeno" disabled title="A IA lê os autos anonimizados dos casos marcados, faz a análise e redige a minuta">🧠 Gerar minuta</button>
       <button id="ac_auto" class="ghost pequeno" disabled title="Um caso marcado: a IA (por padrão o Qwen) escolhe o próximo ato e o modelo da sua pasta; você confirma; ela preenche o modelo com os dados dos autos; você desanonimiza">Minuta pelo modelo</button>
       <button id="ac_refazer" class="ghost pequeno" disabled title="Gera de novo a análise e a minuta dos casos marcados que já têm minuta">🔁 Refazer minuta</button>
-      <button id="ac_corrigir" class="ghost pequeno" disabled title="A IA confere a minuta com o seu prompt de correção e aponta o que achar, sem reescrevê-la (casos com minuta gerada nesta sessão)">🔎 Corrigir minuta</button>
+      <button id="ac_corrigir" class="ghost pequeno" disabled title="A IA confere a minuta com o prompt de pré-correção (PCA) e aponta o que achar, sem reescrevê-la: a minuta gerada pelo 🧠 ou, num caso só, uma minuta feita fora (pela equipe ou por outra IA)">🔎 Corrigir minuta</button>
       <button id="ac_parar_lote" class="ghost pequeno" hidden>Parar o lote</button>
       <button id="ac_ia" class="ghost pequeno" title="Escolher a IA, o modelo e o nível de esforço">⚙ IA</button>
     </div>
@@ -151,6 +151,17 @@
   <span id="rodape_motor" class="suave"></span>
 </footer>
 
+<dialog id="dlg_pca_ext">
+  <h2>🔎 Pré-corrigir uma minuta feita fora</h2>
+  <p class="dica">A minuta que a equipe (ou outra IA) redigiu para este caso é conferida contra os autos anonimizados, com o
+    prompt de pré-correção (PCA). Os nomes dela viram os tokens do mesmo mapa dos autos antes de sair, e o porteiro confere
+    tudo antes do envio. A IA aponta os erros; não reescreve a minuta.</p>
+  <button type="button" id="bt_pca_ext_arquivo" class="ghost">Escolher o arquivo da minuta (.docx, .txt ou .md)…</button>
+  <textarea id="pca_ext_entrada" rows="10" spellcheck="false" placeholder="ou cole aqui o texto da minuta (no Google Docs: Ctrl+A, Ctrl+C) — no aplicativo, basta colar o link do Google Doc ou do OneDrive"></textarea>
+  <p id="pca_ext_info" class="dica"></p>
+  <div class="linha fim"><button id="bt_pca_ext_cancelar" class="ghost">Cancelar</button><button id="bt_pca_ext_rodar" class="principal">Pré-corrigir</button></div>
+</dialog>
+
 <dialog id="dlg_colar">
   <h2>Reidentificar a minuta da IA</h2>
   <p class="dica">A minuta que a IA escreveu com os tokens («Thanasis», «REU_01»…) volta aos nomes reais com o mapa deste
@@ -168,7 +179,7 @@
 
 <dialog id="dlg_mpa" class="mpa">
   <div class="mpa-topo">
-    <div><h2>🧠 Melhor Próximo Ato</h2><div id="mpa_info" class="mpa-sub"></div></div>
+    <div><h2 id="mpa_titulo">🧠 Melhor Próximo Ato</h2><div id="mpa_info" class="mpa-sub"></div></div>
     <button type="button" id="bt_mpa_fechar" class="mpa-bt x">Fechar</button>
   </div>
   <div id="mpa_chat" class="mpa-chat"></div>

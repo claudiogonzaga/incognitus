@@ -1266,7 +1266,7 @@ const comandos = {
   ia_gdocs_enviar: (args) => googleDocsEnviar(args),
   ia_prompt_ler: async ({ fonte }) => {
     const f = String(fonte || '').trim();
-    if (/^https?:\/\//.test(f)) throw 'Na versão web, o prompt e os modelos vêm de um arquivo escolhido aqui ou do texto escrito aqui (links do Google Docs e do OneDrive só no aplicativo).';
+    if (/^https?:\/\//.test(f)) throw 'Na versão web, o texto vem de um arquivo escolhido aqui ou colado aqui: links do Google Docs e do OneDrive só no aplicativo. Abra o Doc, Ctrl+A, Ctrl+C e cole o texto.';
     const e = extDe(f);
     const texto = e === 'docx' ? await docxTexto(f) : await lerTextoBruto(f);
     return { texto, tipo: 'arquivo', titulo: nomeDe(f), caracteres: texto.length };
