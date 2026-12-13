@@ -111,6 +111,18 @@ main#aba_diadorim { max-width:1300px; grid-template-columns:minmax(0, 1fr); padd
 .sinc-chk { display: flex; gap: 6px; align-items: center; margin: 12px 0 4px; font-size: 12.5px; }
 .sinc-msg { min-height: 1.4em; font-size: 12.5px; }
 .sinc-msg.erro { color: #8a2b22; }
+.sinc-abas { list-style: none; padding-left: 2px; max-height: 300px; }
+.sinc-abas li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 5px 0; }
+.sinc-abas label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.sinc-outras { margin: 6px 0; font-size: 12.5px; }
+.sinc-outras summary { cursor: pointer; }
+/* a faixa: a Mesa não está em dia com a planilha (13/12/2026) */
+.sinc-faixa { display: flex; gap: 10px; align-items: center; margin: 0 0 8px; padding: 7px 12px; background: #fff3cd; border-bottom: 1px solid #e6cf8a; color: #5c4400; font: 600 12px/1.4 Arial, Helvetica, sans-serif; }
+.sinc-faixa[hidden] { display: none; }
+.sinc-faixa span { flex: 1; }
+.sinc-faixa button { flex: none; width: auto; margin: 0; }
+#fila_secao.sinc-velha .linha.topo { margin-bottom: 0; }
+#fila_secao.sinc-velha .ml .st { opacity: .5; }
 .ml.so-planilha { opacity: .82; }
 .ml.so-planilha .num { font-style: italic; }
 .pc a.ac { text-decoration: none; display: inline-flex; align-items: center; }

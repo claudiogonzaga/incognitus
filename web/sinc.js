@@ -26,8 +26,10 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const est = {
   lig: null,            // { arquivo, nome, abas: ['JUDICIAL', 'EXTRA'] }
   espelho: {},          // { 'ABA|ID_ATO': { campo: valor normalizado } }
+  ordem: {},            // { 'ABA|ID_ATO': posição } — a linha de cada caso na planilha, na última leitura: a Mesa segue essa ordem
+  escolha: null,        // a escolha das abas em andamento: { arquivo, nome, abas: [{ titulo, rel, serve, padrao, marcada }] }
   conflitos: [],        // [{ chave, recId, numero, campo, meu, planilha, quando }]
-  ajustes: { novasSozinho: false },
+  ajustes: { novasSozinho: false, renovarSozinho: true },
   relatorio: {},        // { ABA: relatório do contrato }
   gids: {},             // { ABA: sheetId } — para o link "abrir na planilha" de cada guia
   situacao: 'desligado', msg: '', ultima: 0, versao: null, lidoEm: 0,
@@ -35,19 +37,19 @@ const est = {
 };
 
 function erro(tipo, msg) { const e = new Error(msg); e.tipo = tipo; return e; }
-function situ(s, msg) { est.situacao = s; est.msg = msg || ''; desenharSelo(); if (dlg && dlg.open) desenharJanela(); }
+function situ(s, msg) { est.situacao = s; est.msg = msg || ''; desenharSelo(); desenharFaixa(); if (dlg && dlg.open) desenharJanela(); }
 
 // ── a guarda (por conta, cifrada: tauri-web.js) ──────────────────────────────────────────────────────────────────────
 async function carregar() {
   try {
     const t = await G.ler('sinc');
-    if (t) { const j = JSON.parse(t); Object.assign(est, { lig: j.lig || null, espelho: j.espelho || {}, conflitos: j.conflitos || [], ajustes: Object.assign(est.ajustes, j.ajustes || {}) }); }
+    if (t) { const j = JSON.parse(t); Object.assign(est, { lig: j.lig || null, espelho: j.espelho || {}, conflitos: j.conflitos || [], ordem: j.ordem || {}, ultima: +j.ultima || 0, ajustes: Object.assign(est.ajustes, j.ajustes || {}) }); }
   } catch (e) { /* começa do zero */ }
 }
 function salvar() {
   clearTimeout(est.guardar);
   est.guardar = setTimeout(() => {
-    G.gravar('sinc', JSON.stringify({ lig: est.lig, espelho: est.espelho, conflitos: est.conflitos.slice(-200), ajustes: est.ajustes })).catch(() => {});
+    G.gravar('sinc', JSON.stringify({ lig: est.lig, espelho: est.espelho, conflitos: est.conflitos.slice(-200), ordem: est.ordem, ultima: est.ultima, ajustes: est.ajustes })).catch(() => {});
   }, 300);
 }
 
@@ -81,8 +83,9 @@ async function lerPlanilha() {
   const props = {};
   (meta.sheets || []).forEach((s) => { props[s.properties.title] = s.properties; });
   if (meta.properties && meta.properties.title && est.lig.nome !== meta.properties.title) { est.lig.nome = meta.properties.title; salvar(); }
-  // a ligação feita antes das guias (só JUDICIAL e EXTRA) ganha as outras abas do Graphé que a planilha tiver
-  if (est.lig.abas.some((a) => a === 'JUDICIAL' || a === 'EXTRA')) {
+  // a ligação feita antes das guias (só JUDICIAL e EXTRA) ganha as outras abas do Graphé que a planilha tiver; depois que a
+  // pessoa escolheu as abas (13/12/2026, `escolhida`), vale só o que ela marcou
+  if (!est.lig.escolhida && est.lig.abas.some((a) => a === 'JUDICIAL' || a === 'EXTRA')) {
     const novas = ABAS_PADRAO.filter((a) => props[a] && !est.lig.abas.includes(a));
     if (novas.length) { est.lig.abas = est.lig.abas.concat(novas); salvar(); }
   }
@@ -133,6 +136,7 @@ function abaDoRec(rec) {
 const hojeIso = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const ligadoAqui = (rec) => !!(rec.planilha && rec.planilha.arquivo === est.lig.arquivo && rec.planilha.idAto);
 const temAutos = (rec) => !!(rec.local && rec.local.mapa);
+const ligadoAquiSeguro = (rec) => !!(est.lig && rec && rec.planilha && rec.planilha.arquivo === est.lig.arquivo && rec.planilha.idAto);
 
 function juntarTudo(pl) {
   const mesa = M(), recs = Object.values(mesa.casos());
@@ -140,14 +144,15 @@ function juntarTudo(pl) {
   for (const r of recs) if (ligadoAqui(r)) porChave[r.planilha.aba + '|' + r.planilha.idAto] = r;
   const vistos = new Set(), escritas = [], semLinha = [];
   const soltos = recs.filter((r) => !r.planilha && temAutos(r) && !mesa.campo(r, 'arquivado'));
-  const hoje = hojeIso();
+  const hoje = hojeIso(), ordem = {};
   for (const a of Object.values(pl.abas)) {
     if (!a.rel.ok) continue;
-    const tipo = a.rel.tipo, leitura = tipo !== 'padrao';
+    const tipo = a.rel.tipo, leitura = tipo !== 'padrao', base = Math.max(0, est.lig.abas.indexOf(a.nome)) * 1e6;
     for (const id of a.ix.repetidos) vistos.add(a.nome + '|' + id);   // ID repetido: o Graphé refaz; até lá, a linha fica parada
     for (const [id, linha] of Object.entries(a.ix.porId)) {
       const chave = a.nome + '|' + id, plan = N.valoresDaLinha(a.defs, linha.valores);
       vistos.add(chave);
+      ordem[chave] = base + linha.linha;   // 13/12/2026: a Mesa mostra as linhas na ordem da planilha
       let rec = porChave[chave];
       // ofícios, atas e atendimentos (só leitura): o que deixou de ser trabalho (enviado; atendimento antigo) sai da mesa
       if (rec && leitura && !temAutos(rec) && !N.ativa(tipo, espelhoDe(a.defs, plan), hoje)) { mesa.remover(rec.id); delete est.espelho[chave]; continue; }
@@ -185,6 +190,8 @@ function juntarTudo(pl) {
       est.espelho[chave] = esp;
     }
   }
+  for (const [chave, n] of Object.entries(est.ordem)) if (!(chave in ordem) && !pl.abas[chave.slice(0, chave.lastIndexOf('|'))]) ordem[chave] = n;   // aba que não foi lida agora
+  est.ordem = ordem;
   // linhas que sumiram da planilha
   for (const [chave, rec] of Object.entries(porChave)) {
     if (vistos.has(chave) || !pl.abas[rec.planilha.aba] || !pl.abas[rec.planilha.aba].rel.ok) continue;
@@ -192,7 +199,30 @@ function juntarTudo(pl) {
     else if (!rec.planilha.perdida) { rec.planilha.perdida = true; mesa.gravar(); }
   }
   for (const r of soltos) semLinha.push(r);
+  passarAosAtosNovos(pl, hoje);
   return { escritas, semLinha };
+}
+const ordemDe = (rec) => { const n = rec && rec.planilha ? est.ordem[rec.planilha.aba + '|' + rec.planilha.idAto] : null; return n == null ? 1e12 : n; };
+/** 13/12/2026 (pedido do usuário: o procedimento aparecia "devolvido para o promotor" quando já estava lançado no SIMP): na
+ *  planilha, o mesmo número tem uma linha por ATO. O caso com autos aqui continuava preso à linha do ato antigo — finda
+ *  (LANÇADO SIMP, PETICIONADO PJE…) ou que já saiu da planilha — e era ele que aparecia quando a pessoa pegava o ato novo
+ *  para minutar. Agora os autos passam para o ato novo do mesmo número (a linha viva, ainda sem autos, mais alta da aba). */
+function passarAosAtosNovos(pl, hoje) {
+  const mesa = M();
+  if (!mesa.passarAutos) return 0;
+  const vivo = (r) => !r.planilha.perdida && N.ativa('padrao', { status: mesa.campo(r, 'status') }, hoje);
+  const ligados = Object.values(mesa.casos()).filter((r) => ligadoAqui(r) && ehPadrao(r.planilha.aba) && pl.abas[r.planilha.aba] && pl.abas[r.planilha.aba].rel.ok);
+  const livres = ligados.filter((r) => !temAutos(r) && vivo(r));
+  let n = 0;
+  for (const r of ligados) {
+    if (!livres.length) break;
+    if (!temAutos(r) || vivo(r)) continue;
+    const num = numeroDe(r);
+    if (!num) continue;
+    const novo = livres.filter((x) => x.planilha.aba === r.planilha.aba && numeroDe(x) === num).sort((a, b) => ordemDe(a) - ordemDe(b))[0];
+    if (novo && mesa.passarAutos(r, novo)) { livres.splice(livres.indexOf(novo), 1); n++; }
+  }
+  return n;
 }
 function espelhoDe(defs, plan) { const o = {}; for (const d of defs) o[d.campo] = N.normalizar(d, plan[d.campo]); return o; }
 
@@ -396,7 +426,7 @@ async function ciclo(forcar) {
     if (est.ajustes.novasSozinho && r.semLinha.length) await porNaPlanilha(r.semLinha.slice(0, 20));
     est.versao = await sonda(); est.lidoEm = est.ultima = Date.now();
     salvar();
-    situ(pl.faltam.length ? 'atencao' : 'em dia', pl.faltam.length ? 'A planilha não tem a aba ' + pl.faltam.join(' e ') + '.' : '');
+    situ(pl.faltam.length ? 'atencao' : 'em dia', pl.faltam.length ? 'A planilha não tem a aba ' + pl.faltam.join(' e ') + ': abra Planilha → Escolher as abas.' : '');
   } catch (e) {
     situ(e.tipo || 'erro', (e && e.message) || String(e));
   } finally {
@@ -425,7 +455,28 @@ function desenharSelo() {
   selo.classList.toggle('sinc-ok', est.situacao === 'em dia' && !n);
   selo.title = est.msg || (est.lig ? 'Sincronizando com ' + (est.lig.nome || 'a planilha') : 'Ligar a Mesa de trabalho a uma planilha do Google');
 }
-const quando = (ms) => { if (!ms) return 'ainda não'; const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? 'há ' + s + ' s' : 'há ' + Math.round(s / 60) + ' min'; };
+const quando = (ms) => { if (!ms) return 'ainda não'; const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? 'há ' + s + ' s' : s < 5400 ? 'há ' + Math.round(s / 60) + ' min' : s < 172800 ? 'há ' + Math.round(s / 3600) + ' h' : 'há ' + Math.round(s / 86400) + ' dias'; };
+const dataHora = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' às ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+// 13/12/2026 (pedido do usuário: a Mesa mostrava um status velho sem avisar): quando a Mesa NÃO está em dia com a planilha
+// — o acesso do Google venceu, a planilha está sem acesso, a leitura deu erro —, uma faixa em cima das linhas diz desde
+// quando, e os status ficam esmaecidos. O que a Mesa mostra nessa hora é a última leitura, não a planilha de agora.
+let faixa = null;
+const PARADA = ['pausado', 'sem-acesso', 'erro', 'rede', 'atencao'];
+function desenharFaixa() {
+  if (!faixa) return;
+  const mostra = !!est.lig && PARADA.includes(est.situacao), velha = mostra && est.situacao !== 'atencao';
+  faixa.hidden = !mostra;
+  const secao = faixa.closest('section');
+  if (secao) secao.classList.toggle('sinc-velha', velha);
+  if (!mostra) return;
+  const desde = est.ultima ? 'A última leitura foi em ' + dataHora(est.ultima) + ' (' + quando(est.ultima) + ')' : 'A planilha ainda não foi lida neste navegador';
+  let t, bt;
+  if (est.situacao === 'atencao') { t = est.msg; bt = ['escolher', 'Escolher as abas']; }
+  else if (est.situacao === 'pausado') { t = 'A Mesa não está sincronizada com a planilha: o acesso ao Google venceu (dura cerca de 1 hora). ' + desde + '; os status abaixo podem estar desatualizados.'; bt = ['reconectar', 'Reconectar']; }
+  else if (est.situacao === 'sem-acesso') { t = 'A Mesa não está sincronizada: o Incognitus perdeu o acesso à planilha. ' + desde + '.'; bt = ['drive', 'Escolher no Drive']; }
+  else { t = 'A Mesa não está sincronizada com a planilha: ' + (est.msg || 'a leitura falhou') + ' ' + desde + '; os status abaixo podem estar desatualizados.'; bt = ['agora', 'Sincronizar agora']; }
+  faixa.innerHTML = '<span>⚠ ' + esc(t) + '</span><button type="button" class="pequeno" data-sinc-faixa="' + bt[0] + '">' + bt[1] + '</button>';
+}
 const NOMES_CAMPOS = { status: 'Status', requerido: 'Requerido', autor: 'Autor', prazo: 'Prazo', urgencia: 'Urgência', proximoAto: 'Próximo ato',
   feedback: 'Feedback', feedbackIa: 'Feedback para a IA', modeloIa: 'Modelo da IA' };
 
@@ -433,7 +484,16 @@ function desenharJanela() {
   const c = dlg.querySelector('.sinc-corpo');
   const L = est.lig;
   let h = '';
-  if (!L) {
+  if (est.escolha) {
+    // 13/12/2026 (pedido do usuário: "deve ser possível escolher quais planilhas ... do arquivo você quer sincronizar"; "isso
+    // evita esse tipo de erro"): as abas do arquivo, cada uma com o que o Incognitus achou nela; a pessoa marca as que quer
+    const E = est.escolha, boas = E.abas.filter((a) => a.serve), outras = E.abas.filter((a) => !a.serve);
+    h += '<p>Quais abas de <b>' + esc(E.nome || 'a planilha') + '</b> o Incognitus deve sincronizar? A Mesa mostra só as abas marcadas, com o nome que elas têm na planilha.</p>' +
+      '<ul class="sinc-lista sinc-abas">' + boas.map((a) => '<li><label><input type="checkbox" data-sinc-aba="1" value="' + esc(a.titulo) + '"' + (a.marcada ? ' checked' : '') + '> <b>' + esc(a.titulo) + '</b></label> ' +
+        '<span class="suave">' + esc(a.rel.msg) + (a.padrao ? '' : ' · entra na guia ' + N.guiaDaAba(a.titulo)) + '</span></li>').join('') + '</ul>' +
+      (outras.length ? '<details class="sinc-outras"><summary>' + outras.length + ' aba(s) sem a estrutura do Incognitus (não entram)</summary><p class="suave">' + outras.map((a) => esc(a.titulo)).join(' · ') + '</p></details>' : '') +
+      '<div class="linha"><button type="button" data-sinc="confirmar-abas">Sincronizar estas abas</button><button type="button" class="ghost" data-sinc="cancelar-abas">Cancelar</button></div>';
+  } else if (!L) {
     h += '<p>Ligue a Mesa de trabalho a uma planilha do Google que siga a estrutura do Incognitus (a do Graphé serve). Daí em diante, ' +
       'o que mudar aqui muda na planilha, e o que mudar lá muda aqui. Só a sua conta do Google vê os dados: o navegador fala direto com o Google.</p>' +
       '<label class="sinc-campo"><span>Link da planilha</span><input type="url" id="sinc_link" placeholder="https://docs.google.com/spreadsheets/d/…" spellcheck="false"></label>' +
@@ -444,10 +504,10 @@ function desenharJanela() {
     h += '<p class="suave">' + esc(est.msg || (est.situacao === 'em dia' ? 'Em dia' : est.situacao)) + ' · última leitura ' + quando(est.ultima) + '</p>';
     if (['pausado', 'sem-acesso'].includes(est.situacao)) h += '<div class="linha"><button type="button" data-sinc="' + (est.situacao === 'pausado' ? 'reconectar' : 'drive') + '">' +
       (est.situacao === 'pausado' ? 'Reconectar' : 'Escolher no Drive') + '</button></div>';
-    h += '<h3>Abas</h3><ul class="sinc-lista">' + L.abas.map((a) => {
+    h += '<h3>Abas sincronizadas</h3><ul class="sinc-lista">' + L.abas.map((a) => {
       const r = est.relatorio[a];
       return '<li><b>' + esc(a) + '</b>: ' + esc(r ? r.msg : 'ainda não lida') + (r && r.semId && r.ident ? ' <button type="button" class="ghost mini" data-sinc="criar-id" data-aba="' + esc(a) + '">Criar a coluna ID_ATO</button>' : '') + '</li>';
-    }).join('') + '</ul>';
+    }).join('') + '</ul><div class="linha"><button type="button" class="ghost" data-sinc="escolher">Escolher as abas</button></div>';
     if (est.conflitos.length) {
       h += '<h3>Conflitos (venceu a planilha)</h3><ul class="sinc-lista">' + est.conflitos.slice(-30).reverse().map((x, k) => {
         const i = est.conflitos.length - 1 - k;
@@ -462,6 +522,7 @@ function desenharJanela() {
         '<div class="linha"><button type="button" class="ghost" data-sinc="por-todos">Pôr todos</button></div>';
     }
     h += '<label class="sinc-chk"><input type="checkbox" data-sinc-ajuste="novasSozinho"' + (est.ajustes.novasSozinho ? ' checked' : '') + '> Pôr na planilha, sozinho, os casos novos (uma linha em cima, A MINUTAR)</label>';
+    h += '<label class="sinc-chk"><input type="checkbox" data-sinc-ajuste="renovarSozinho"' + (est.ajustes.renovarSozinho ? ' checked' : '') + '> Reconectar ao Google sozinho, no primeiro clique na página (a janela do Google abre e fecha)</label>';
     h += '<div class="linha"><button type="button" data-sinc="agora">Sincronizar agora</button><button type="button" class="ghost" data-sinc="desligar">Desligar</button></div>';
   }
   h += '<p class="sinc-msg' + (est.avisoErro ? ' erro' : '') + '" aria-live="polite">' + esc(est.aviso || '') + '</p>';
@@ -470,27 +531,56 @@ function desenharJanela() {
 // o aviso da última ação fica guardado: a janela se redesenha no fim da ação e não pode apagá-lo
 function msgJanela(t, erroSim) { est.aviso = t || ''; est.avisoErro = !!erroSim; const p = dlg && dlg.querySelector('.sinc-msg'); if (p) { p.textContent = est.aviso; p.classList.toggle('erro', est.avisoErro); } }
 
+/** As abas de uma planilha e o que o Incognitus achou em cada uma (sem as ocultas e sem o diário):
+ *  { nome, abas: [{ titulo, rel, serve, padrao }] }. `padrao`: é uma das quatro abas de trabalho do Graphé. */
+async function abasDaPlanilha(arquivo) {
+  const meta = await api(SHEETS + arquivo + '?fields=properties.title,sheets.properties(sheetId,title,hidden)');
+  const titulos = (meta.sheets || []).map((x) => x.properties).filter((p) => !p.hidden && p.title !== DIARIO).map((p) => p.title);
+  const cab = titulos.length ? await api(SHEETS + arquivo + '/values:batchGet?' + titulos.map((t) => 'ranges=' + enc(aspas(t) + '!1:1')).join('&')) : { valueRanges: [] };
+  return { nome: (meta.properties || {}).title || '', abas: titulos.map((t, k) => {
+    const rel = N.validarContrato((((cab.valueRanges[k] || {}).values || [[]])[0]) || [], N.tipoDaAba(t));
+    return { titulo: t, rel, serve: N.abaServe(rel), padrao: ABAS_PADRAO.includes(t) };
+  }) };
+}
+/** Abre a escolha das abas de uma planilha. `marcadas`: as que já estão ligadas (para mudar a escolha); sem elas, vêm
+ *  marcadas as quatro do Graphé que a planilha tiver ou, se não é a do Graphé, todas as que servem. */
+async function abrirEscolha(arquivo, marcadas) {
+  const r = await abasDaPlanilha(arquivo);
+  if (!r.abas.some((a) => a.serve)) throw erro('erro', 'Nenhuma aba desta planilha tem a estrutura do Incognitus (colunas PJE/SIMP, STATUS e ID_ATO).');
+  const temPadrao = r.abas.some((a) => a.serve && a.padrao);
+  for (const a of r.abas) a.marcada = a.serve && (marcadas ? marcadas.includes(a.titulo) : (temPadrao ? a.padrao : true));
+  est.escolha = { arquivo, nome: r.nome, abas: r.abas };
+}
+/** Liga a Mesa às abas escolhidas de uma planilha. Sem `alvo.abas`, abre a escolha das abas e não liga nada ainda. */
 async function ligarA(alvo) {
   if (!alvo) return;
-  const lig = { arquivo: alvo.arquivo, nome: alvo.nome || '', abas: alvo.abas || null };
+  if (!alvo.abas || !alvo.abas.length) return abrirEscolha(alvo.arquivo, null);
+  const lig = { arquivo: alvo.arquivo, nome: alvo.nome || '', abas: alvo.abas.slice(), escolhida: true };
   const antes = est.lig;
   est.lig = lig;
   try {
-    const meta = await api(SHEETS + lig.arquivo + '?fields=properties.title,sheets.properties.title');
-    const titulos = (meta.sheets || []).map((s) => s.properties.title);
+    const meta = await api(SHEETS + lig.arquivo + '?fields=properties.title,sheets.properties(sheetId,title)');
     lig.nome = meta.properties.title;
-    if (!lig.abas) lig.abas = ABAS_PADRAO.filter((a) => titulos.includes(a));
-    if (!lig.abas.length) {
-      // não é a do Graphé: as abas com a estrutura do contrato
-      const cab = await api(SHEETS + lig.arquivo + '/values:batchGet?' + titulos.filter((t) => t !== DIARIO).map((t) => 'ranges=' + enc(aspas(t) + '!1:1')).join('&'));
-      lig.abas = titulos.filter((t) => t !== DIARIO).filter((t, k) => { const r = N.validarContrato((((cab.valueRanges[k] || {}).values || [[]])[0]) || []); return r.ident && 'STATUS' in r.colunas; });
-    }
-    if (!lig.abas.length) throw erro('erro', 'Nenhuma aba desta planilha tem a estrutura do Incognitus (colunas PJE/SIMP, STATUS e ID_ATO).');
   } catch (e) { est.lig = antes; throw e; }
-  if (!antes || antes.arquivo !== lig.arquivo) { soltarDaPlanilha(lig.arquivo); est.espelho = {}; est.conflitos = []; }
-  est.relatorio = {}; est.versao = null;
+  if (!antes || antes.arquivo !== lig.arquivo) { soltarDaPlanilha(lig.arquivo); est.espelho = {}; est.conflitos = []; est.ordem = {}; }
+  else soltarAbas(lig.arquivo, antes.abas.filter((a) => !lig.abas.includes(a)));
+  est.relatorio = {}; est.versao = null; est.escolha = null;
   salvar();
   await ciclo(true);
+}
+
+/** As abas que a pessoa desmarcou: o caso só de lá sai da mesa; o que tem autos aqui fica, sem a ligação. */
+function soltarAbas(arquivo, abas) {
+  if (!abas.length) return;
+  for (const r of Object.values(M().casos())) {
+    if (!r.planilha || r.planilha.arquivo !== arquivo || !abas.includes(r.planilha.aba)) continue;
+    if (!temAutos(r)) M().remover(r.id); else delete r.planilha;
+  }
+  const fora = (chave) => abas.includes(chave.slice(0, chave.lastIndexOf('|')));
+  for (const k of Object.keys(est.espelho)) if (fora(k)) delete est.espelho[k];
+  for (const k of Object.keys(est.ordem)) if (fora(k)) delete est.ordem[k];
+  est.conflitos = est.conflitos.filter((x) => !fora(x.chave));
+  M().gravar();
 }
 
 /** Tira da mesa o que veio de outra planilha (ou de todas, sem `fica`): o caso só de lá sai; o que tem autos aqui fica, sem a ligação. */
@@ -527,7 +617,20 @@ async function acao(qual, el) {
     } else if (qual === 'criar') {
       if (!G.valido()) await G.entrar();
       await ligarA(await criarPlanilha());
+    } else if (qual === 'escolher') {
+      if (!G.valido()) await G.entrar();
+      await abrirEscolha(est.lig.arquivo, est.lig.abas);
+      if (!dlg || !dlg.open) abrirJanela();
+    } else if (qual === 'confirmar-abas') {
+      const E = est.escolha, abas = E ? E.abas.filter((a) => a.serve && a.marcada).map((a) => a.titulo) : [];
+      if (!E) return;
+      if (!abas.length) return msgJanela('Marque pelo menos uma aba.', true);
+      if (!G.valido()) await G.entrar();
+      await ligarA({ arquivo: E.arquivo, nome: E.nome, abas });
+    } else if (qual === 'cancelar-abas') {
+      est.escolha = null;
     } else if (qual === 'reconectar') {
+      if (est.renovando) return;
       await G.entrar(); await ciclo(true);
     } else if (qual === 'agora') {
       if (!G.valido()) await G.entrar();
@@ -535,7 +638,7 @@ async function acao(qual, el) {
     } else if (qual === 'desligar') {
       if (!confirm('Desligar a planilha? Ela fica como está; deste navegador saem o espelho e os casos que só existem na planilha.')) return;
       soltarDaPlanilha(null);
-      Object.assign(est, { lig: null, espelho: {}, conflitos: [], relatorio: {}, semLinha: [], gids: {} });
+      Object.assign(est, { lig: null, espelho: {}, conflitos: [], relatorio: {}, semLinha: [], gids: {}, ordem: {}, ultima: 0, escolha: null });
       M().gravar(); salvar(); situ('desligado'); M().desenhar();
     } else if (qual === 'criar-id') {
       if (!G.valido()) await G.entrar();
@@ -551,9 +654,9 @@ async function acao(qual, el) {
       const n = await porNaPlanilha(lista);
       msgJanela(n + ' linha(s) nova(s) na planilha.'); await ciclo(true);
     }
-  } catch (e) { msgJanela((e && e.message) || String(e), true); console.warn('[planilha]', e); }
-  if (dlg.open) desenharJanela();
-  desenharSelo();
+  } catch (e) { msgJanela((e && e.message) || String(e), true); console.warn('[planilha]', e); if (!dlg || !dlg.open) situ(est.situacao, (e && e.message) || String(e)); }
+  if (dlg && dlg.open) desenharJanela();
+  desenharSelo(); desenharFaixa();
 }
 
 function abrirJanela() {
@@ -561,12 +664,16 @@ function abrirJanela() {
     dlg = document.createElement('dialog');
     dlg.className = 'web-caixa sinc-dlg';
     dlg.innerHTML = '<div class="linha"><h2>Planilha</h2><span class="cresce"></span><button type="button" class="ghost mini" data-sinc-fechar="1" aria-label="Fechar">✕</button></div><div class="sinc-corpo"></div>';
+    dlg.addEventListener('close', () => { if (est.escolha) { est.escolha = null; } });
     dlg.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-sinc-fechar]')) return dlg.close();
       const b = ev.target.closest('[data-sinc]');
       if (b && !b.disabled) { b.disabled = true; acao(b.dataset.sinc, b).finally(() => { b.disabled = false; }); }
     });
     dlg.addEventListener('change', (ev) => {
+      // a escolha das abas fica guardada a cada marca: a janela se redesenha sozinha (a cada leitura) e não pode perdê-la
+      const m = ev.target.closest('[data-sinc-aba]');
+      if (m && est.escolha) { const x = est.escolha.abas.find((y) => y.titulo === m.value); if (x) x.marcada = m.checked; return; }
       const a = ev.target.closest('[data-sinc-ajuste]');
       if (a) { est.ajustes[a.dataset.sincAjuste] = a.checked; salvar(); if (a.checked) agendar(500); }
     });
@@ -590,7 +697,24 @@ async function iniciar() {
     selo.onclick = () => { if (est.situacao === 'pausado') acao('reconectar'); else abrirJanela(); };
     topo.insertBefore(selo, topo.firstChild);
   }
+  const cabeca = document.querySelector('#fila_secao .linha.topo');
+  if (cabeca) {
+    faixa = document.createElement('div');
+    faixa.className = 'sinc-faixa'; faixa.id = 'sinc_faixa'; faixa.hidden = true; faixa.setAttribute('role', 'status');
+    faixa.onclick = (ev) => { const b = ev.target.closest('[data-sinc-faixa]'); if (b && !b.disabled) { b.disabled = true; acao(b.dataset.sincFaixa, b).finally(() => { b.disabled = false; }); } };
+    cabeca.insertAdjacentElement('afterend', faixa);
+    setInterval(desenharFaixa, 60000);
+  }
   situ(est.lig ? 'pausado' : 'desligado', est.lig ? 'Clique para reconectar ao Google e voltar a sincronizar.' : '');
+  if (est.lig) { try { G.cliente().catch(() => {}); } catch (e) { /* nada */ } }
+  // 13/12/2026: o acesso do Google dura cerca de 1 hora e renová-lo pede um gesto da pessoa. Em vez de esperar que ela veja
+  // o selo "reconectar" (e a Mesa ficar velha sem ninguém notar), o primeiro clique na página, em qualquer lugar, renova.
+  document.addEventListener('click', (ev) => {
+    if (!est.lig || !est.ajustes.renovarSozinho || G.valido() || est.renovando || Date.now() - (est.tentouEm || 0) < 600000) return;
+    if (ev.target && ev.target.closest && ev.target.closest('.sinc-selo, .sinc-dlg, .sinc-faixa')) return;
+    est.renovando = true; est.tentouEm = Date.now();
+    G.entrar().then(() => ciclo(true)).catch(() => situ('pausado', 'Clique em Reconectar para voltar a sincronizar.')).finally(() => { est.renovando = false; });
+  }, true);
   let ultimo = 0;
   const mexeu = () => { const t = Date.now(); if (t - ultimo > 5000) { ultimo = t; const parado = t - est.mexeuEm > 300000; est.mexeuEm = t; if (parado && est.lig) agendar(500); } };
   ['mousemove', 'keydown', 'click'].forEach((e) => document.addEventListener(e, mexeu, { passive: true }));
@@ -605,8 +729,20 @@ window.SkiaSinc = {
   aba: (rec) => (rec && rec.planilha && rec.planilha.aba) || '',
   /** as abas ligadas e o link de cada uma (12/12/2026, as guias da Mesa: "abrir na planilha") */
   abas: () => (est.lig ? est.lig.abas.slice() : []),
-  linkDaAba: (aba) => (est.lig && est.gids[aba] != null ? 'https://docs.google.com/spreadsheets/d/' + est.lig.arquivo + '/edit#gid=' + est.gids[aba] : ''),
+  /** a guia da Mesa em que as linhas de uma aba aparecem, e se alguma aba ligada cai numa guia (13/12/2026) */
+  guiaDaAba: (aba) => N.guiaDaAba(aba),
+  temGuia: (guia) => !!est.lig && est.lig.abas.some((a) => N.guiaDaAba(a) === guia),
+  linkDaAba: (guia) => {
+    if (!est.lig) return '';
+    const a = est.lig.abas.includes(guia) ? guia : est.lig.abas.find((x) => N.guiaDaAba(x) === guia);
+    return a && est.gids[a] != null ? 'https://docs.google.com/spreadsheets/d/' + est.lig.arquivo + '/edit#gid=' + est.gids[a] : '';
+  },
+  /** a posição do caso na planilha, na última leitura (null: sem linha) — a Mesa mostra as linhas nessa ordem */
+  ordem: (rec) => { const n = ligadoAquiSeguro(rec) ? est.ordem[rec.planilha.aba + '|' + rec.planilha.idAto] : null; return n == null ? null : n; },
+  /** a Mesa mostra a planilha de agora? (false: o que se vê é a última leitura) */
+  emDia: () => !!est.lig && !PARADA.includes(est.situacao),
+  abrirEscolha: () => acao('escolher'),
   situacao: () => est.situacao,
-  _est: est, _ciclo: ciclo, _porNaPlanilha: porNaPlanilha,   // para os testes (testes/sinc/transporte.test.cjs)
+  _est: est, _ciclo: ciclo, _porNaPlanilha: porNaPlanilha, _ligarA: ligarA, _acao: acao, _abasDaPlanilha: abasDaPlanilha,   // para os testes (testes/sinc/transporte.test.cjs)
 };
 })();

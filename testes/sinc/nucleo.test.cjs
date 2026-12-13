@@ -147,4 +147,17 @@ t('o que ainda é trabalho, por tipo de aba', () => {
   assert.ok(N.ativa('atas', { atendido: 'Pessoa Fictícia', pje: 'A CADASTRAR', dataAtendimento: '2026-10-01' }, hoje), 'antigo, mas deve o cadastro');
   assert.ok(!N.ativa('atas', { atendido: '', pje: 'A CADASTRAR' }, hoje), 'linha sem atendido não é atendimento');
 });
+t('o nome da aba: sem acento e sem caixa; a guia de cada aba', () => {
+  assert.equal(N.tipoDaAba('OFICIOS'), 'oficios'); assert.equal(N.tipoDaAba('Ofícios'), 'oficios');
+  assert.equal(N.tipoDaAba('ATAS_E_ATENDIMENTOS'), 'atas'); assert.equal(N.tipoDaAba('Atendimentos e atas'), 'atas'); assert.equal(N.tipoDaAba('ATENDIMENTOS'), 'atas');
+  assert.equal(N.tipoDaAba('EXTRA'), 'padrao'); assert.equal(N.tipoDaAba('OFICIOS_arq'), 'padrao');
+  assert.equal(N.guiaDaAba('JUDICIAL'), 'JUDICIAL'); assert.equal(N.guiaDaAba('EXTRA'), 'EXTRA'); assert.equal(N.guiaDaAba('OFICIOS'), 'OFICIOS');
+  assert.equal(N.guiaDaAba('ATAS_E_ATENDIMENTOS'), 'ATAS_E_ATENDIMENTOS'); assert.equal(N.guiaDaAba('CASOS'), 'JUDICIAL'); assert.equal(N.guiaDaAba('EXTRA_arq'), 'JUDICIAL');
+});
+t('a aba serve para sincronizar?', () => {
+  assert.ok(N.abaServe(N.validarContrato(['PJE', 'STATUS', 'ID_ATO'], 'padrao'))); assert.ok(N.abaServe(N.validarContrato(['SIMP', 'STATUS'], 'padrao')), 'o ID_ATO pode ser criado');
+  assert.ok(!N.abaServe(N.validarContrato(['PJE', 'ID_ATO'], 'padrao')), 'sem STATUS'); assert.ok(!N.abaServe(N.validarContrato(['Uma coisa', 'Outra'], 'padrao')));
+  assert.ok(N.abaServe(N.validarContrato(['SIMP', 'ATENDIDO', 'ID_ATO'], 'atas')), 'atas e atendimentos não têm STATUS');
+  assert.ok(N.abaServe(N.validarContrato(['NUMERO_OFICIO', 'STATUS', 'ID_ATO'], 'oficios'))); assert.ok(!N.abaServe(N.validarContrato(['SIMP', 'STATUS', 'ID_ATO'], 'oficios')));
+});
 console.log('núcleo: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : ''));

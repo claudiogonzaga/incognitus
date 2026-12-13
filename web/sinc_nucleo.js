@@ -68,10 +68,28 @@ const TIPOS = {
   atas: { campos: CAMPOS_ATAS, ident: ['SIMP'], status: false, rotulo: 'SIMP', soLeitura: true },
 };
 const ABA_OFICIOS = 'OFICIOS', ABA_ATAS = 'ATAS_E_ATENDIMENTOS', ABA_ATAS_ANTIGA = 'ATENDIMENTOS';
-/** O tipo de uma aba pelo nome dela (as do Graphé); qualquer outra segue o contrato padrão. */
+/** O nome de uma aba para comparar: sem acento, em maiúsculas, o que não é letra nem número vira "_" ("Ofícios" → OFICIOS). */
+function nomeDeAba(nome) {
+  return String(nome || '').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+/** O tipo de uma aba pelo nome dela (as do Graphé); qualquer outra segue o contrato padrão. 13/12/2026: o nome é comparado
+ *  sem acento e sem caixa, e as atas aceitam a ordem trocada (ATENDIMENTOS_E_ATAS). */
 function tipoDaAba(nome) {
-  const n = String(nome || '').trim().toUpperCase();
-  return n === ABA_OFICIOS ? 'oficios' : (n === ABA_ATAS || n === ABA_ATAS_ANTIGA) ? 'atas' : 'padrao';
+  const n = nomeDeAba(nome);
+  return n === ABA_OFICIOS || n === 'OFICIO' ? 'oficios'
+    : (n === ABA_ATAS || n === ABA_ATAS_ANTIGA || n === 'ATENDIMENTOS_E_ATAS' || n === 'ATAS') ? 'atas' : 'padrao';
+}
+/** A guia da Mesa em que as linhas de uma aba aparecem (o nome da aba do Graphé): OFICIOS, ATAS_E_ATENDIMENTOS, EXTRA ou JUDICIAL. */
+function guiaDaAba(nome) {
+  const t = tipoDaAba(nome);
+  if (t === 'oficios') return ABA_OFICIOS;
+  if (t === 'atas') return ABA_ATAS;
+  return /^EXTRA(JUDICIAL)?$/.test(nomeDeAba(nome)) ? 'EXTRA' : 'JUDICIAL';
+}
+/** A aba pode ser sincronizada? Tem a coluna do número e, onde o tipo pede, o STATUS (o ID_ATO o Incognitus pode criar). */
+function abaServe(rel) {
+  const T = TIPOS[rel && rel.tipo] || TIPOS.padrao;
+  return !!(rel && rel.ident && (!T.status || 'STATUS' in rel.colunas));
 }
 const ATAS_DIAS = 30;   // o atendimento fica na mesa por 30 dias; o que ainda deve o cadastro no SIMP, até ser cadastrado
 const STATUS_INATIVOS = ['LANÇADO SIMP', 'FEITO, MAS NÃO UTILIZADO', 'PETICIONADO PJE'];
@@ -282,7 +300,7 @@ function idDaPlanilha(texto) {
   return m ? m[1] : null;
 }
 
-const api = { CAMPOS, TIPOS, ABA_OFICIOS, ABA_ATAS, tipoDaAba, ativa, oficioEnviado, horaTexto, ID, STATUS_INATIVOS, nomeDoCabecalho, validarContrato, camposDaAba, indexarLinhas, valoresDaLinha,
+const api = { CAMPOS, TIPOS, ABA_OFICIOS, ABA_ATAS, tipoDaAba, guiaDaAba, nomeDeAba, abaServe, ativa, oficioEnviado, horaTexto, ID, STATUS_INATIVOS, nomeDoCabecalho, validarContrato, camposDaAba, indexarLinhas, valoresDaLinha,
   normalizar, paraMesa, paraCelula, juntarLinha, dataIso, serialParaIso, isoParaSerial, dataBr, idAtoNovo, horaCuiaba,
   letra, idDaPlanilha, ehInativo };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

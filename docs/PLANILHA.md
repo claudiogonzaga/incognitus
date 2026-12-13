@@ -7,7 +7,8 @@ ficam inertes (sem `window.SkiaSinc`).
 ## Como usar
 
 **Planilha** (no alto da Mesa) → cole o link da planilha → **Ligar** → aprove a janela do Google e confirme a planilha
-no seletor do Google. Daí em diante a mesa e a planilha andam juntas. Sem planilha: **Criar uma planilha nova** (aba
+no seletor do Google → **marque as abas** que quer sincronizar (ver "A escolha das abas") → **Sincronizar estas abas**.
+Daí em diante a mesa e a planilha andam juntas. Sem planilha: **Criar uma planilha nova** (aba
 CASOS com as colunas do contrato). O selo mostra o estado: em dia, enviando, reconectar (o acesso do Google dura cerca
 de 1 hora; renovar pede um clique), sem acesso, conflitos.
 
@@ -26,8 +27,8 @@ de 1 hora; renovar pede um clique), sem acesso, conflitos.
 
 Cabeçalho na linha 1; colunas pelo NOME, sem os enfeites ("🤖 FEEDBACK_PARA_IA" vale FEEDBACK_PARA_IA). Aba compatível:
 PJE (ou SIMP, ou NUMERO) + STATUS + ID_ATO. Coluna fora do mapa nunca é tocada; o Incognitus não apaga nem ordena linha e
-não escreve na linha 1 (salvo criar a ID_ATO, a pedido). Abas ligadas: JUDICIAL, EXTRA, OFICIOS e ATAS_E_ATENDIMENTOS,
-as que existirem (as duas últimas, só para leitura: ver "As guias da Mesa"); senão, as que seguem o contrato.
+não escreve na linha 1 (salvo criar a ID_ATO, a pedido). Abas ligadas: as que a pessoa marcou na escolha das abas
+(OFICIOS e ATAS_E_ATENDIMENTOS, só para leitura: ver "As guias da Mesa").
 
 | Campo da mesa | Coluna | Sentido |
 |---|---|---|
@@ -109,6 +110,59 @@ guardada nos ajustes. "abrir na planilha" leva à aba correspondente.
   dias. O que deixa de ser trabalho sai da mesa na leitura seguinte.
 - **A ligação feita antes das guias** (só JUDICIAL e EXTRA) ganha sozinha as abas OFICIOS e ATAS_E_ATENDIMENTOS, se a
   planilha as tiver. No aplicativo de mesa, que não sincroniza, só aparecem as guias Judicial e Extrajudicial.
+
+## A Mesa igual à planilha (13/12/2026)
+
+Pedido do Promotor: a Mesa "deveria estar sincronizada com a tabela, a refletir tudo que está na tabela Graphé, na mesma
+ordem, com o mesmo status"; um procedimento aparecia "devolvido para o promotor" quando "já foi até lançado no SIMP".
+
+**O que causava o status velho** (três coisas, todas corrigidas):
+
+1. **Uma linha por ato, um registro por número.** Na planilha, o mesmo número tem uma linha para cada ato. Na Mesa, os
+   autos de um número ficam num registro só (o caminho do mapa sai do nome do arquivo). Quem punha de novo os autos de
+   um procedimento, para minutar o ato novo, caía no registro preso à linha do ato ANTIGO e via o status dele. Agora os
+   autos passam para a linha do ato novo: em `garantirRec` (`modulo/app.js`), quando o registro está preso a uma linha
+   finda (LANÇADO SIMP, PETICIONADO PJE, FEITO, MAS NÃO UTILIZADO) ou que saiu da planilha e há linha viva do mesmo número
+   na mesma aba, ou quando a pessoa clica "＋ autos" em outra linha; e em `passarAosAtosNovos` (`web/sinc.js`), a cada
+   leitura. `passarAutos` leva o mapa e os documentos; a conversa do 🧠 e a PCA do ato antigo não vão junto. Nada do ato
+   antigo é escrito na linha nova.
+2. **A linha que saiu da aba** (apagada, arquivada na `_arq`): o caso com autos ficava com o último status lido, sem
+   aviso. Agora a linha aparece esmaecida, com a etiqueta "fora da planilha"; se houver ato vivo do mesmo número, os
+   autos vão para ele (item 1).
+3. **A Mesa parada sem avisar.** O acesso do Google dura cerca de 1 hora; vencido, a Mesa mostrava a última leitura como
+   se fosse a planilha de agora, e só o selo dizia "reconectar". Agora: (a) uma **faixa** em cima das linhas diz que a
+   Mesa não está sincronizada, desde quando, e traz o botão (Reconectar, Sincronizar agora, Escolher no Drive); os status
+   ficam esmaecidos; (b) o **primeiro clique na página** renova o acesso sozinho (a janela do Google abre e fecha; ajuste
+   "Reconectar ao Google sozinho", ligado por padrão; uma tentativa a cada 10 minutos); (c) a hora da última leitura
+   fica guardada entre as visitas.
+
+**A mesma ordem.** Cada leitura guarda a posição de cada linha (`est.ordem`, `SkiaSinc.ordem(rec)`). A Mesa e o painel
+lateral mostram os casos nessa ordem, os que têm autos aqui e os que só existem na planilha, misturados; o que ainda
+não tem linha na planilha (autos que acabaram de entrar) fica em cima. Os documentos de um mesmo caso ficam juntos.
+
+**O que continua de fora**: as linhas findas da JUDICIAL e da EXTRA (LANÇADO SIMP, PETICIONADO PJE, FEITO, MAS NÃO
+UTILIZADO) que não têm autos neste navegador — são milhares e não são trabalho. As que têm autos aqui aparecem, esmaecidas,
+com o status da planilha, até saírem no 🧹 Limpar.
+
+**O REQUERIDO** ganhou coluna na Mesa (JUDICIAL e EXTRA), logo depois do número.
+
+**As guias** ficam na barra da Mesa, coladas ao título "Mesa de trabalho", e levam o nome que a aba tem na planilha:
+JUDICIAL, EXTRA, OFICIOS, ATAS_E_ATENDIMENTOS.
+
+### A escolha das abas
+
+Pedido do Promotor: "deve ser possível escolher quais planilhas ... do arquivo você quer sincronizar"; "isso evita esse
+tipo de erro" (a Mesa dizia que a planilha não tinha a aba OFICIOS: a ligação era de antes das guias, só com JUDICIAL e
+EXTRA, e as outras duas só entravam na primeira leitura depois de reconectar).
+
+Ao ligar uma planilha, a janela lista as abas do arquivo (sem as ocultas e sem o diário) com o que o Incognitus achou em
+cada uma. Vêm marcadas as quatro do Graphé que existirem; se a planilha não é a do Graphé, todas as que servem. Aba que
+serve = tem a coluna do número e, onde o tipo pede, o STATUS (`abaServe`). As demais aparecem numa lista à parte e não
+entram. Com a planilha já ligada, **Escolher as abas** reabre a lista. Aba desmarcada: os casos que só existiam nela saem
+da Mesa; os que têm autos aqui ficam, sem a ligação. Depois da escolha (`lig.escolhida`), nenhuma aba entra sozinha.
+
+O nome da aba é comparado sem acento e sem caixa para saber o tipo e a guia (`tipoDaAba`, `guiaDaAba`): "Ofícios" é
+OFICIOS; "Atendimentos e atas" é ATAS_E_ATENDIMENTOS. Aba de outro nome que segue o contrato padrão entra na guia JUDICIAL.
 
 ## O diário (SINC_INCOGNITUS) e o Graphé
 

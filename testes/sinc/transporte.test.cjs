@@ -63,7 +63,7 @@ async function fetchFalso(url, op) {
     }) });
   }
   if (/\/spreadsheets\/[^/:]+$/.test(u.pathname)) {
-    return resp({ properties: { title: 'Graphé de mentira' }, sheets: Object.entries(P.abas).map(([t, a]) => ({ properties: { title: t, sheetId: a.sheetId } })) });
+    return resp({ properties: { title: 'Graphé de mentira' }, sheets: Object.entries(P.abas).map(([t, a]) => ({ properties: Object.assign({ title: t, sheetId: a.sheetId }, a.oculta ? { hidden: true } : {}) })) });
   }
   throw new Error('url não imitada: ' + url);
 }
@@ -77,6 +77,7 @@ const mesa = {
   porCampo(rec, k, v, quem) { if (JSON.stringify(campo(rec, k)) === JSON.stringify(v)) return false; rec.campos[k] = { v, t: new Date().toISOString(), por: quem || 'Teste' }; return true; },
   criar(cs, planilha) { const rec = { id: 'r' + (++seq), campos: {}, local: { mapa: null, docs: [] }, planilha }; for (const [k, v] of Object.entries(cs)) rec.campos[k] = { v, por: 'planilha' }; casos[rec.id] = rec; return rec; },
   remover(id) { delete casos[id]; },
+  passarAutos(de, para) { if (!de.local.mapa || para.local.mapa) return false; para.local = { mapa: de.local.mapa, docs: de.local.docs }; de.local = { mapa: null, docs: [] }; return true; },
 };
 const guarda = {};
 const sb = {
@@ -239,6 +240,81 @@ async function t(nome, fn) { try { await fn(); ok++; } catch (e) { console.error
     await S._ciclo(true);
     assert.equal(await S._porNaPlanilha([e]), 1);
     assert.equal(e.planilha.aba, 'EXTRA'); assert.equal(P.abas.EXTRA.grid[1][0], '000333-005/2026');
+  });
+
+  // 13/12/2026 — a Mesa na ordem da planilha
+  await t('a ordem: cada caso sabe a linha dele na planilha, e ela acompanha a reordenação', async () => {
+    const g = P.abas.JUDICIAL.grid;
+    g.splice(1, g.length - 1,
+      ['3000001-11.2026.8.11.0027', 'A MINUTAR', 'Um Fictício', '', '', '', '', '', '', 'ord-1'],
+      ['3000002-22.2026.8.11.0027', 'PARA PROMOTOR CORRIGIR', 'Dois Fictício', '', '', '', '', '', '', 'ord-2'],
+      ['3000003-33.2026.8.11.0027', 'A MINUTAR', 'Três Fictício', '', '', '', '', '', '', 'ord-3']);
+    P.versao++;
+    await S._ciclo(true);
+    const o = (id) => S.ordem(recDoId(id));
+    assert.ok(o('ord-1') < o('ord-2') && o('ord-2') < o('ord-3'), 'a ordem da aba');
+    g.splice(1, 3, g[3], g[1], g[2]); P.versao++;   // o Graphé reordenou: a 3 subiu
+    await S._ciclo(true);
+    assert.ok(o('ord-3') < o('ord-1') && o('ord-1') < o('ord-2'), 'a ordem nova da aba');
+    assert.equal(S.ordem({ planilha: null }), null); assert.equal(S.ordem(casos.local3 && !casos.local3.planilha ? casos.local3 : { planilha: null }), null);
+    assert.ok(Object.values(casos).filter((r) => r.planilha && r.planilha.aba === 'JUDICIAL' && !(r.local && r.local.mapa)).every((r) => /^ord-/.test(r.planilha.idAto)), 'os casos só da planilha cujas linhas saíram da aba saíram da mesa');
+  });
+
+  // 13/12/2026 — o caso que aparecia "devolvido para o promotor" quando já estava lançado no SIMP
+  await t('ato novo do mesmo número: o status do ato antigo desce, e os autos passam para o ato novo', async () => {
+    const g = P.abas.JUDICIAL.grid, num = '4000001-11.2026.8.11.0027';
+    g.push([num, 'DEVOLVIDO p/ promotor após correções/conferências', 'Quatro Fictício', '', 'ANA', '', '', '', '', 'ato-1']); P.versao++;
+    await S._ciclo(true);
+    const r1 = recDoId('ato-1');
+    r1.local = { mapa: '/mapa-do-4000001', docs: [{}] };   // os autos foram anonimizados neste navegador
+    // na planilha, o ato é lançado e nasce a linha do ato seguinte, em cima
+    g[linhaDoId('JUDICIAL', 'ato-1')][C('STATUS')] = 'LANÇADO SIMP';
+    g.splice(1, 0, [num, 'A MINUTAR', 'Quatro Fictício', '', '', '', '', '', '', 'ato-2']); P.versao++;
+    await S._ciclo(true);
+    const r2 = recDoId('ato-2');
+    assert.equal(campo(r1, 'status'), 'LANÇADO SIMP', 'o status do ato antigo é o da planilha');
+    assert.ok(r2, 'o ato novo entrou na mesa'); assert.equal(campo(r2, 'status'), 'A MINUTAR');
+    assert.equal(r2.local.mapa, '/mapa-do-4000001', 'os autos passaram para o ato novo'); assert.equal(r1.local.mapa, null);
+    assert.equal(cel('JUDICIAL', 'ato-1', 'STATUS'), 'LANÇADO SIMP'); assert.equal(cel('JUDICIAL', 'ato-2', 'STATUS'), 'A MINUTAR'); assert.equal(cel('JUDICIAL', 'ato-2', 'AUTOR_MINUTA'), '', 'nada do ato antigo foi escrito na linha nova');
+    // a linha do ato sai da planilha (arquivada) e há outra do mesmo número: os autos seguem para ela
+    g.splice(linhaDoId('JUDICIAL', 'ato-2'), 1);
+    g.splice(1, 0, [num, 'A MINUTAR', 'Quatro Fictício', '', '', '', '', '', '', 'ato-3']); P.versao++;
+    await S._ciclo(true);
+    assert.equal(recDoId('ato-3').local.mapa, '/mapa-do-4000001', 'linha perdida: os autos vão para o ato vivo do mesmo número');
+    assert.ok(!recDoId('ato-2') || !recDoId('ato-2').local.mapa);
+    // sem ato novo, o caso com autos cuja linha sumiu fica na mesa, marcado
+    g.splice(linhaDoId('JUDICIAL', 'ato-3'), 1); P.versao++;
+    await S._ciclo(true);
+    const r3 = Object.values(casos).find((r) => r.local && r.local.mapa === '/mapa-do-4000001');
+    assert.ok(r3 && r3.planilha.perdida, 'fora da planilha');
+  });
+
+  // 13/12/2026 — a escolha das abas
+  await t('escolher as abas: a lista do arquivo, as do Graphé marcadas; só as marcadas sincronizam', async () => {
+    P.abas.EXTRA_arq = { sheetId: 66, grid: [['SIMP', 'STATUS', 'ID_ATO'], ['000900-005/2020', 'A MINUTAR', 'arq-1']] };
+    P.abas.Notas = { sheetId: 77, grid: [['Uma coisa', 'Outra']] };
+    P.abas.LOG = { sheetId: 88, oculta: true, grid: [['PJE', 'STATUS', 'ID_ATO']] };
+    P.versao++;
+    await S._ligarA({ arquivo: 'planilha-de-mentira' });   // sem as abas: abre a escolha e não muda a ligação
+    const E = est.escolha;
+    assert.ok(E, 'a escolha abriu'); assert.equal(E.nome, 'Graphé de mentira');
+    const por = Object.fromEntries(E.abas.map((a) => [a.titulo, a]));
+    assert.ok(!por.SINC_INCOGNITUS && !por.LOG, 'o diário e as abas ocultas não aparecem');
+    assert.deepEqual(E.abas.filter((a) => a.marcada).map((a) => a.titulo).sort(), ['ATAS_E_ATENDIMENTOS', 'EXTRA', 'JUDICIAL', 'OFICIOS']);
+    assert.ok(por.EXTRA_arq.serve && !por.EXTRA_arq.marcada, 'serve, mas não vem marcada'); assert.ok(!por.Notas.serve, 'sem a estrutura');
+    assert.deepEqual(Array.from(est.lig.abas), ['JUDICIAL', 'EXTRA', 'OFICIOS', 'ATAS_E_ATENDIMENTOS'], 'a ligação ainda é a de antes');
+    // a pessoa desmarca a EXTRA e os atendimentos
+    assert.ok(casos.local3.planilha && casos.local3.planilha.aba === 'EXTRA');
+    await S._ligarA({ arquivo: E.arquivo, nome: E.nome, abas: ['JUDICIAL', 'OFICIOS'] });
+    assert.equal(est.escolha, null); assert.ok(est.lig.escolhida);
+    assert.deepEqual(Array.from(est.lig.abas), ['JUDICIAL', 'OFICIOS']);
+    assert.ok(!casos.local3.planilha, 'o caso com autos da aba desmarcada fica, sem a ligação');
+    assert.ok(!Object.values(casos).some((r) => r.planilha && ['EXTRA', 'ATAS_E_ATENDIMENTOS'].includes(r.planilha.aba)), 'os casos só da aba desmarcada saíram');
+    assert.ok(!Object.keys(est.espelho).some((k) => /^(EXTRA|ATAS_E_ATENDIMENTOS)\|/.test(k)));
+    await S._ciclo(true);
+    assert.deepEqual(Array.from(est.lig.abas), ['JUDICIAL', 'OFICIOS'], 'a aba desmarcada não volta sozinha');
+    assert.ok(S.temGuia('OFICIOS') && !S.temGuia('EXTRA') && !S.temGuia('ATAS_E_ATENDIMENTOS'));
+    assert.equal(est.situacao, 'em dia', est.msg); assert.ok(S.emDia());
   });
 
   console.log('transporte: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : '') + ' · ' + chamadas.length + ' chamadas à API de mentira');
