@@ -317,5 +317,20 @@ async function t(nome, fn) { try { await fn(); ok++; } catch (e) { console.error
     assert.equal(est.situacao, 'em dia', est.msg); assert.ok(S.emDia());
   });
 
+  // 13/12/2026 — sem acesso à planilha, a Mesa não mostra nada
+  await t('sem acesso à planilha a Mesa fecha; com a leitura boa, reabre', async () => {
+    assert.ok(S.temAcesso(), 'depois de uma leitura boa');
+    const G = sb.IncognitusGoogle, valido = G.valido, token = G.token;
+    G.valido = () => false; G.token = () => null;   // o acesso do Google venceu
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'pausado'); assert.ok(!S.temAcesso(), 'acesso vencido: fechada');
+    G.valido = valido; G.token = token;
+    const lendo = S._ciclo(true);
+    assert.ok(!S.temAcesso(), 'enquanto lê de novo, continua fechada');
+    await lendo;
+    assert.equal(est.situacao, 'em dia', est.msg); assert.ok(S.temAcesso(), 'leitura boa: reabre');
+    est.lig = null; assert.ok(!S.temAcesso());   // sem planilha ligada, quem decide é a mesa (mesaFechada só fecha com planilha ligada)
+  });
+
   console.log('transporte: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : '') + ' · ' + chamadas.length + ' chamadas à API de mentira');
 })();

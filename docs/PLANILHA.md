@@ -130,11 +130,14 @@ ordem, com o mesmo status"; um procedimento aparecia "devolvido para o promotor"
    aviso. Agora a linha aparece esmaecida, com a etiqueta "fora da planilha"; se houver ato vivo do mesmo número, os
    autos vão para ele (item 1).
 3. **A Mesa parada sem avisar.** O acesso do Google dura cerca de 1 hora; vencido, a Mesa mostrava a última leitura como
-   se fosse a planilha de agora, e só o selo dizia "reconectar". Agora: (a) uma **faixa** em cima das linhas diz que a
-   Mesa não está sincronizada, desde quando, e traz o botão (Reconectar, Sincronizar agora, Escolher no Drive); os status
-   ficam esmaecidos; (b) o **primeiro clique na página** renova o acesso sozinho (a janela do Google abre e fecha; ajuste
-   "Reconectar ao Google sozinho", ligado por padrão; uma tentativa a cada 10 minutos); (c) a hora da última leitura
-   fica guardada entre as visitas.
+   se fosse a planilha de agora, e só o selo dizia "reconectar". Agora: (a) **sem acesso à planilha, a Mesa não mostra
+   nada** (pedido do Promotor: "ele só mostra quando tem acesso à tabela, que é o banco de dados dele"): com a planilha
+   ligada, as linhas, o painel, os filtros e a barra de ações só aparecem depois de uma leitura boa nesta visita e
+   enquanto o acesso vale (`SkiaSinc.temAcesso`, `mesaFechada` em `modulo/app.js`); acesso vencido, sem permissão, erro
+   ou sem conexão fecham a Mesa, e os casos, que continuam guardados, voltam com a leitura seguinte; (b) uma **faixa**
+   diz o motivo e traz o botão (Reconectar, Tentar de novo, Escolher no Drive); (c) o **primeiro clique na página** renova
+   o acesso sozinho (a janela do Google abre e fecha; ajuste "Reconectar ao Google sozinho", ligado por padrão; uma
+   tentativa a cada 10 minutos). Sem planilha ligada, e no aplicativo de mesa, a Mesa é a de sempre.
 
 **A mesma ordem.** Cada leitura guarda a posição de cada linha (`est.ordem`, `SkiaSinc.ordem(rec)`). A Mesa e o painel
 lateral mostram os casos nessa ordem, os que têm autos aqui e os que só existem na planilha, misturados; o que ainda

@@ -121,8 +121,6 @@ main#aba_diadorim { max-width:1300px; grid-template-columns:minmax(0, 1fr); padd
 .sinc-faixa[hidden] { display: none; }
 .sinc-faixa span { flex: 1; }
 .sinc-faixa button { flex: none; width: auto; margin: 0; }
-#fila_secao.sinc-velha .linha.topo { margin-bottom: 0; }
-#fila_secao.sinc-velha .ml .st { opacity: .5; }
 .ml.so-planilha { opacity: .82; }
 .ml.so-planilha .num { font-style: italic; }
 .pc a.ac { text-decoration: none; display: inline-flex; align-items: center; }

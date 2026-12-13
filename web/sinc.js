@@ -37,7 +37,18 @@ const est = {
 };
 
 function erro(tipo, msg) { const e = new Error(msg); e.tipo = tipo; return e; }
-function situ(s, msg) { est.situacao = s; est.msg = msg || ''; desenharSelo(); desenharFaixa(); if (dlg && dlg.open) desenharJanela(); }
+// 13/12/2026 (pedido do usuário: "quando o Incognitus perde a conexão com a tabela, ele não deve mostrar nada ... só mostra
+// quando tem acesso à tabela, que é o banco de dados dele"): com a planilha ligada, a Mesa só mostra os casos depois de uma
+// leitura boa nesta visita e enquanto o acesso vale. Acesso vencido, sem acesso, erro ou sem conexão: a Mesa fica vazia.
+const SEM_ACESSO = ['pausado', 'sem-acesso', 'erro', 'rede'];
+const temAcesso = () => !!est.lig && est.lidoEm > 0 && !SEM_ACESSO.includes(est.situacao);
+function situ(s, msg) {
+  const antes = temAcesso();
+  est.situacao = s; est.msg = msg || '';
+  if (SEM_ACESSO.includes(s)) est.lidoEm = 0;   // a próxima leitura é obrigatória, e a Mesa só reabre depois dela
+  desenharSelo(); desenharFaixa(); if (dlg && dlg.open) desenharJanela();
+  if (antes !== temAcesso()) { try { M().desenhar(); } catch (e) { /* a mesa ainda não subiu */ } }
+}
 
 // ── a guarda (por conta, cifrada: tauri-web.js) ──────────────────────────────────────────────────────────────────────
 async function carregar() {
@@ -464,17 +475,15 @@ let faixa = null;
 const PARADA = ['pausado', 'sem-acesso', 'erro', 'rede', 'atencao'];
 function desenharFaixa() {
   if (!faixa) return;
-  const mostra = !!est.lig && PARADA.includes(est.situacao), velha = mostra && est.situacao !== 'atencao';
+  const mostra = !!est.lig && PARADA.includes(est.situacao);
   faixa.hidden = !mostra;
-  const secao = faixa.closest('section');
-  if (secao) secao.classList.toggle('sinc-velha', velha);
   if (!mostra) return;
-  const desde = est.ultima ? 'A última leitura foi em ' + dataHora(est.ultima) + ' (' + quando(est.ultima) + ')' : 'A planilha ainda não foi lida neste navegador';
+  const fim = ' A Mesa só mostra os casos com acesso à planilha' + (est.ultima ? ' (última leitura: ' + dataHora(est.ultima) + ').' : '.');
   let t, bt;
   if (est.situacao === 'atencao') { t = est.msg; bt = ['escolher', 'Escolher as abas']; }
-  else if (est.situacao === 'pausado') { t = 'A Mesa não está sincronizada com a planilha: o acesso ao Google venceu (dura cerca de 1 hora). ' + desde + '; os status abaixo podem estar desatualizados.'; bt = ['reconectar', 'Reconectar']; }
-  else if (est.situacao === 'sem-acesso') { t = 'A Mesa não está sincronizada: o Incognitus perdeu o acesso à planilha. ' + desde + '.'; bt = ['drive', 'Escolher no Drive']; }
-  else { t = 'A Mesa não está sincronizada com a planilha: ' + (est.msg || 'a leitura falhou') + ' ' + desde + '; os status abaixo podem estar desatualizados.'; bt = ['agora', 'Sincronizar agora']; }
+  else if (est.situacao === 'pausado') { t = 'Sem acesso à planilha: o acesso ao Google venceu (dura cerca de 1 hora).' + fim; bt = ['reconectar', 'Reconectar']; }
+  else if (est.situacao === 'sem-acesso') { t = 'Sem acesso à planilha: o Incognitus perdeu a permissão de abri-la.' + fim; bt = ['drive', 'Escolher no Drive']; }
+  else { t = 'Sem acesso à planilha: ' + (est.msg || 'a leitura falhou.') + fim; bt = ['agora', 'Tentar de novo']; }
   faixa.innerHTML = '<span>⚠ ' + esc(t) + '</span><button type="button" class="pequeno" data-sinc-faixa="' + bt[0] + '">' + bt[1] + '</button>';
 }
 const NOMES_CAMPOS = { status: 'Status', requerido: 'Requerido', autor: 'Autor', prazo: 'Prazo', urgencia: 'Urgência', proximoAto: 'Próximo ato',
@@ -706,6 +715,7 @@ async function iniciar() {
     setInterval(desenharFaixa, 60000);
   }
   situ(est.lig ? 'pausado' : 'desligado', est.lig ? 'Clique para reconectar ao Google e voltar a sincronizar.' : '');
+  try { M().desenhar(); } catch (e) { /* nada */ }   // a ligação acabou de ser lida da guarda: sem acesso, a Mesa fecha já
   if (est.lig) { try { G.cliente().catch(() => {}); } catch (e) { /* nada */ } }
   // 13/12/2026: o acesso do Google dura cerca de 1 hora e renová-lo pede um gesto da pessoa. Em vez de esperar que ela veja
   // o selo "reconectar" (e a Mesa ficar velha sem ninguém notar), o primeiro clique na página, em qualquer lugar, renova.
@@ -739,8 +749,10 @@ window.SkiaSinc = {
   },
   /** a posição do caso na planilha, na última leitura (null: sem linha) — a Mesa mostra as linhas nessa ordem */
   ordem: (rec) => { const n = ligadoAquiSeguro(rec) ? est.ordem[rec.planilha.aba + '|' + rec.planilha.idAto] : null; return n == null ? null : n; },
-  /** a Mesa mostra a planilha de agora? (false: o que se vê é a última leitura) */
+  /** a Mesa mostra a planilha de agora? */
   emDia: () => !!est.lig && !PARADA.includes(est.situacao),
+  /** com a planilha ligada, a Mesa só mostra os casos quando isto é true (leitura boa nesta visita e acesso valendo) */
+  temAcesso,
   abrirEscolha: () => acao('escolher'),
   situacao: () => est.situacao,
   _est: est, _ciclo: ciclo, _porNaPlanilha: porNaPlanilha, _ligarA: ligarA, _acao: acao, _abasDaPlanilha: abasDaPlanilha,   // para os testes (testes/sinc/transporte.test.cjs)

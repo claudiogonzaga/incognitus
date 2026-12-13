@@ -237,7 +237,12 @@ function grupoDo(i) {
   if (i.etapa === 'pronto') return i.saida && i.saida.mapa ? statusDoCaso(i.saida.mapa).grupo : 'anon';
   return 'fila';
 }
+/** 13/12/2026 (pedido do usuário: sem a conexão com a tabela, "ele não deve mostrar nada ... só mostra quando tem acesso à
+ *  tabela, que é o banco de dados dele"): com a planilha ligada e sem acesso a ela, a Mesa e o painel ficam vazios. Os casos
+ *  continuam guardados e voltam com a planilha. Sem planilha ligada (e no aplicativo), a Mesa é a de sempre. */
+const mesaFechada = () => { const S = window.SkiaSinc; return !!(S && S.ligada && S.ligada() && S.temAcesso && !S.temAcesso()); };
 function desenharFiltros() {
+  if (mesaFechada()) { $('filtros').hidden = true; $('filtros').innerHTML = ''; return; }
   const guia = guiaAtual().id, daGuia = estado.fila.filter((i) => guiaDoItem(i) === guia);
   const soPl = casosSoNaPlanilha(guia).length;
   const n = { todos: daGuia.length + soPl };
@@ -329,7 +334,8 @@ function desenharGuias() {
   const nav = $('guias');
   if (!nav) return;
   const atual = guiaAtual().id, foco = document.activeElement && nav.contains(document.activeElement);
-  nav.innerHTML = guiasVisiveis().map((g) => { const n = contarGuia(g.id), sel = g.id === atual;
+  const fechada = mesaFechada();
+  nav.innerHTML = guiasVisiveis().map((g) => { const n = fechada ? '–' : contarGuia(g.id), sel = g.id === atual;
     return '<button type="button" role="tab" class="guia g-' + g.cls + (sel ? ' ativa' : '') + '" data-guia="' + g.id + '" id="guia_' + g.cls + '" aria-selected="' + sel + '" aria-controls="fila_secao" tabindex="' + (sel ? 0 : -1) + '">' +
       esc(g.nome) + '<span class="n">' + n + '</span></button>'; }).join('') +
     (window.SkiaSinc && window.SkiaSinc.linkDaAba && window.SkiaSinc.linkDaAba(atual)
@@ -624,13 +630,14 @@ function desenhar() {
   acompanharMesa();
   desenharFiltros();
   desenharGuias();
-  const guia = guiaAtual(), daGuia = estado.fila.filter((i) => guiaDoItem(i) === guia.id);
+  const fechada = mesaFechada();
+  const guia = guiaAtual(), daGuia = fechada ? [] : estado.fila.filter((i) => guiaDoItem(i) === guia.id);
   const visiveis = daGuia.filter((i) => estado.filtro === 'todos' || grupoDo(i) === estado.filtro);
-  const soPl = ['todos', 'planilha'].includes(estado.filtro) ? casosSoNaPlanilha(guia.id) : [];
+  const soPl = !fechada && ['todos', 'planilha'].includes(estado.filtro) ? casosSoNaPlanilha(guia.id) : [];
   const cab = guia.id === 'OFICIOS' ? CAB_OFICIOS : guia.id === 'ATAS_E_ATENDIMENTOS' ? CAB_ATAS : CAB_MESA.replace('<span>PJE</span>', '<span>' + guia.num + '</span>');
   const linhaSoPl = guia.id === 'OFICIOS' ? linhaDoOficio : guia.id === 'ATAS_E_ATENDIMENTOS' ? linhaDoAtendimento : linhaDaPlanilha;
   f.className = 'mesa g-' + guia.cls;
-  $('barra_acoes').hidden = !!guia.soPlanilha;
+  $('barra_acoes').hidden = !!guia.soPlanilha || fechada;
   const linhaDoItem = (i) => {
     if (i.lapide) return '<div class="ml item lapide"><span class="nome">' + esc(i.nome) + '</span><span class="tag ' + i.lapide + '">' + LAPIDES[i.lapide] +
       '</span><button class="ghost mini" data-desfazer="' + i.id + '">↩ Desfazer</button></div>';
@@ -770,6 +777,8 @@ function linhaDoAtendimento(rec) {
 }
 /** O que a guia vazia diz: como pôr autos (Judicial, Extrajudicial) ou de onde vêm as linhas (Ofícios, Atendimentos e atas). */
 function textoVazio(guia) {
+  if (mesaFechada()) return ['lendo', 'enviando'].includes(window.SkiaSinc.situacao()) ? 'Lendo a planilha…'
+    : 'A Mesa só mostra os casos quando tem acesso à planilha. Use o botão da faixa acima para reconectar.';
   if (!guia.soPlanilha) return 'Nenhum caso na guia <b>' + esc(guia.nome) + '</b>. Use <b>+ Arquivos</b> ou <b>+ Pasta</b>, ou arraste os autos para a janela.';
   const S = window.SkiaSinc;
   if (!S || !S.ligada()) return 'A guia <b>' + esc(guia.nome) + '</b> mostra as linhas da aba ' + guia.id + ' da planilha do Graphé. Ligue a planilha no botão <b>Planilha</b>, acima.';
@@ -882,6 +891,7 @@ async function rodarLote() {
 // ── o painel lateral, como o do Graphé: os casos em sequência; o escolhido aberto, com os botões, as badges, os campos e
 // os três feedbacks (à equipe, para a IA e o aprendizado da anonimização) ───────────────────────────────────────────
 function casosDaMesa() {
+  if (mesaFechada()) return [];
   const vistos = new Set(), out = [];
   for (const i of estado.fila) {
     const mapa = i.saida && i.saida.mapa;
@@ -958,7 +968,7 @@ function desenharPainel() {
   };
   const gP = guiaAtual();
   p.innerHTML = '<div class="ph"><span>' + (gP.soPlanilha ? esc(gP.nome) : 'Casos em sequência') + ' · ' + casos.length + '</span><button type="button" class="fechar" data-pnl-fechar="1" aria-label="Fechar o painel">✕</button></div>' +
-    (casos.length ? casos.map(cartao).join('') : '<div class="pc vz">' + (gP.soPlanilha ? 'As linhas da aba ' + gP.id + ' da planilha aparecem aqui.' : 'Os casos anonimizados aparecem aqui, um depois do outro.') + '</div>');
+    (casos.length ? casos.map(cartao).join('') : '<div class="pc vz">' + (mesaFechada() ? 'A Mesa só mostra os casos com acesso à planilha.' : gP.soPlanilha ? 'As linhas da aba ' + gP.id + ' da planilha aparecem aqui.' : 'Os casos anonimizados aparecem aqui, um depois do outro.') + '</div>');
 }
 /** O cartão de um ofício, de um atendimento ou de uma ata: o que a planilha tem, só para ler, e os links. */
 function cartaoLeitura(x, g, sel) {
