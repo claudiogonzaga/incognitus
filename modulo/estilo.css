@@ -541,6 +541,7 @@ body.arrastando .alvo-assinar { outline:3px dashed var(--ink); outline-offset:4p
 .guias .guia.ativa { opacity:1; border-color:#D85010; box-shadow:0 0 0 1px #D85010; }
 .guias .guia.ativa.g-jud { background:#000; color:#D85010; }
 .guias .guia.ativa.g-ext { background:#D85010; color:#000; }
+.guias .guia.ativa.g-anpp { background:#1F3A3D; color:#F4E6CC; }
 .guias .guia.ativa.g-ofi { background:#D85010; color:#fff; }
 .guias .guia.ativa.g-ata { background:#F4E6CC; color:#000; }
 .guias .guia.ativa .n { background:rgba(255,255,255,.22); }
@@ -548,7 +549,7 @@ body.arrastando .alvo-assinar { outline:3px dashed var(--ink); outline-offset:4p
 .guias .guia-planilha { margin:0 0 0 8px; font:600 11px/1.3 Arial, Helvetica, sans-serif; color:#d9cdb8; text-decoration:none; white-space:nowrap; }
 .guias .guia-planilha:hover { color:#fff; text-decoration:underline; }
 /* o selo da guia no cartão do painel, nas cores da aba */
-.aba.g-ext { color:#000; background:#D85010; } .aba.g-ofi { color:#fff; background:#D85010; } .aba.g-ata { color:#000; background:#F4E6CC; }
+.aba.g-ext { color:#000; background:#D85010; } .aba.g-anpp { color:#F4E6CC; background:#1F3A3D; } .aba.g-ofi { color:#fff; background:#D85010; } .aba.g-ata { color:#000; background:#F4E6CC; }
 /* as colunas das guias que vêm da planilha */
 .mesa.g-ofi .ml { grid-template-columns:18px 86px minmax(150px, 1.3fr) minmax(64px, .7fr) minmax(120px, 1.4fr) 112px minmax(140px, 2fr) 54px 20px; }
 .mesa.g-ata .ml { grid-template-columns:18px 112px 48px 44px minmax(120px, 1.4fr) minmax(64px, .7fr) minmax(140px, 2fr) 54px 20px; }

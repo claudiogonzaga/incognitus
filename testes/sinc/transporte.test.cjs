@@ -464,5 +464,57 @@ async function t(nome, fn) { try { await fn(); ok++; } catch (e) { console.error
     assert.ok(!recDoId('poda-2'), 'p2 saiu da mesa depois de gravado na planilha');
   });
 
+  // 13/12/2026 — nova aba MINUTAS_ANPP_ANPC: entra sozinha junto com EXTRA (salvo se desmarcada) e sincroniza nos dois sentidos
+  await t('MINUTAS_ANPP_ANPC: entra sozinha com EXTRA, sincroniza ida e volta e respeita desmarcadas', async () => {
+    const cabAnpp = CAB.slice(); cabAnpp[0] = 'SIMP';
+    P.abas.MINUTAS_ANPP_ANPC = { sheetId: 99, grid: [cabAnpp,
+      ['000777-005/2026', 'PARA PROMOTOR CORRIGIR', 'Pessoa ANPP Fictícia', 46372, 'ANA', '', 'https://docs.google.com/document/d/anpp1/edit', 'ANPP Modelo', '', 'anpp-1-2026_12_13_10_00_00']] };
+    est.lig = { arquivo: 'planilha-de-mentira', nome: 'Graphé de mentira', abas: ['JUDICIAL', 'EXTRA'], escolhida: true };
+    P.versao++;
+    await S._ciclo(true);
+    assert.ok(est.lig.abas.includes('MINUTAS_ANPP_ANPC'), 'entrou automaticamente na ligação que tem EXTRA');
+    assert.equal(est.lig.abas.indexOf('MINUTAS_ANPP_ANPC'), est.lig.abas.indexOf('EXTRA') + 1, 'posicionada logo após EXTRA');
+    assert.ok(S.temGuia('MINUTAS_ANPP_ANPC'), 'guia ativa na Mesa');
+    assert.match(S.linkDaAba('MINUTAS_ANPP_ANPC'), /#gid=99$/);
+    const r = recDoId('anpp-1-2026_12_13_10_00_00');
+    assert.ok(r && r.planilha.aba === 'MINUTAS_ANPP_ANPC');
+    assert.equal(campo(r, 'pje'), '000777-005/2026');
+    // edição na Mesa sobe para MINUTAS_ANPP_ANPC e grava no diário SINC_INCOGNITUS
+    const antesD = diario().length;
+    mesa.porCampo(r, 'status', 'CORRIGIDO PELO PROMOTOR (ENVIAR)');
+    S.mudou(); await S._ciclo(false);
+    assert.equal(P.abas.MINUTAS_ANPP_ANPC.grid[1][1], 'CORRIGIDO PELO PROMOTOR (ENVIAR)', 'subiu para a planilha');
+    assert.equal(diario().length, antesD + 1, 'registrou no diário');
+    assert.equal(diario().at(-1)[3], 'MINUTAS_ANPP_ANPC');
+    // se a pessoa desmarcou expressamente, não volta sozinha
+    await S._ligarA({ arquivo: 'planilha-de-mentira', nome: 'Graphé de mentira', abas: ['JUDICIAL', 'EXTRA'], desmarcadas: ['MINUTAS_ANPP_ANPC'] });
+    P.versao++;
+    await S._ciclo(true);
+    assert.ok(!est.lig.abas.includes('MINUTAS_ANPP_ANPC'), 'respeitou desmarcadas');
+    assert.ok(!recDoId('anpp-1-2026_12_13_10_00_00'), 'saiu da Mesa ao desmarcar');
+  });
+
+  // 13/12/2026 — renovação silenciosa de 7 dias: sem token ou após 401, G.renovar() revalida sem derrubar a Mesa
+  await t('renovação silenciosa de 7 dias: renova token vencido antes da chamada e após 401 sem pausar a Mesa', async () => {
+    const G = sb.IncognitusGoogle, valO = G.valido, tokO = G.token, invO = G.invalidar, renO = G.renovar;
+    let tok = null, renovacoes = 0;
+    G.valido = () => !!tok; G.token = () => tok;
+    G.invalidar = () => { tok = null; };
+    G.renovar = async () => { renovacoes++; tok = 'tk-renovado-' + renovacoes; return true; };
+    est.lig = { arquivo: 'planilha-de-mentira', nome: 'Graphé de mentira', abas: ['JUDICIAL'], escolhida: true };
+    P.versao++;
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'em dia', 'renovou antes de ler sem pausar');
+    assert.equal(renovacoes, 1, 'chamou G.renovar() 1 vez quando o token estava vazio');
+    // agora simula 401 no meio de uma chamada com token expirado → renova e conclui normalmente
+    falhaProx = [{ status: 401, message: 'Invalid Credentials' }];
+    P.versao++;
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'em dia', 'renovou após 401 e concluiu a leitura');
+    assert.equal(renovacoes, 2, 'chamou G.renovar() na recuperação do 401');
+    assert.ok(S.temAcesso(), 'Mesa continuou aberta');
+    G.valido = valO; G.token = tokO; G.invalidar = invO; G.renovar = renO;
+  });
+
   console.log('transporte: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : '') + ' · ' + chamadas.length + ' chamadas à API de mentira');
 })();

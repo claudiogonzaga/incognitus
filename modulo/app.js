@@ -284,6 +284,7 @@ const GUIAS = [
   // 13/12/2026 (pedido do usuário: "tem que manter o mesmo nome, como está na tabela"): o nome da guia é o nome da aba
   { id: 'JUDICIAL', nome: 'JUDICIAL', num: 'PJE', cls: 'jud' },
   { id: 'EXTRA', nome: 'EXTRA', num: 'SIMP', cls: 'ext' },
+  { id: 'MINUTAS_ANPP_ANPC', nome: 'MINUTAS_ANPP_ANPC', num: 'SIMP', cls: 'anpp' },
   { id: 'OFICIOS', nome: 'OFICIOS', num: 'Ofício', cls: 'ofi', soPlanilha: true, um: 'ofício', varios: 'ofícios' },
   { id: 'ATAS_E_ATENDIMENTOS', nome: 'ATAS_E_ATENDIMENTOS', num: 'SIMP', cls: 'ata', soPlanilha: true, um: 'ata ou atendimento', varios: 'atas e atendimentos' },
 ];
@@ -315,7 +316,10 @@ function guiaDoItem(i) {
 /** O número que a linha mostra: o do caso na mesa; antes disso, o do SIMP (Extrajudicial) ou o do processo (Judicial). */
 function numeroDaLinha(i, rec) {
   if (rec && campo(rec, 'pje')) return String(campo(rec, 'pje'));
-  return guiaDoItem(i) === 'EXTRA' ? (simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo)) : numeroDoCaso(i.caso);
+  const g = guiaDoItem(i);
+  if (g === 'EXTRA') return simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo);
+  if (g === 'MINUTAS_ANPP_ANPC') return simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo) || numeroDoCaso(i.caso);
+  return numeroDoCaso(i.caso);
 }
 /** Quantos casos vivos há numa guia (o número ao lado do nome dela). */
 function contarGuia(id) {
@@ -423,7 +427,9 @@ function garantirRec(i) {
     }
   }
   delete i.paraRec;
-  const numeroI = guiaI === 'EXTRA' ? (simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo)) : numeroDoCaso(i.caso);
+  const numeroI = guiaI === 'EXTRA' ? (simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo))
+    : guiaI === 'MINUTAS_ANPP_ANPC' ? (simpDe(i.nome) || simpDe(i.caso && i.caso.rotulo) || numeroDoCaso(i.caso))
+    : numeroDoCaso(i.caso);
   if (!rec) {
     // 09/12/2026: o caso já está na mesa vindo da planilha (sem autos aqui) e é o mesmo número → os autos entram nele
     const n = numeroI;
@@ -955,7 +961,7 @@ function desenharPainel() {
     const m = estado.mpa[mapa], temMinuta = (m && m.etapa === 'pronto' && m.minuta) || rec.local.minutaReal, t = campo(rec, 'template');
     const ap = Math.max(rodadaDoCaso(mapa).length, campo(rec, 'aprendizado') || 0);
     // 12/12/2026: o caso que ainda não está na planilha pode trocar de guia e ter o número escrito à mão (ligado, a planilha manda)
-    const solto = !rec.planilha ? '<div class="par">' + txt('pje', 'Número (' + gRec.num + ')', gRec.id === 'EXTRA' ? '000000-000/0000' : '0000000-00.0000.0.00.0000') +
+    const solto = !rec.planilha ? '<div class="par">' + txt('pje', 'Número (' + gRec.num + ')', (gRec.id === 'EXTRA' || gRec.id === 'MINUTAS_ANPP_ANPC') ? '000000-000/0000' : '0000000-00.0000.0.00.0000') +
       '<label class="cp"><span>Guia</span><select data-campo="guia" title="Mover este caso para outra guia">' + GUIAS.filter((g) => !g.soPlanilha)
         .map((g) => '<option value="' + g.id + '"' + (g.id === gRec.id ? ' selected' : '') + '>' + esc(g.nome) + '</option>').join('') + '</select></label></div>' : '';
     return '<div class="pc aberto" data-pnl-caso="' + esc(mapa) + '">' + topo + solto +

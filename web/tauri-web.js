@@ -675,7 +675,8 @@ const ESCOPO_ARQUIVOS = 'https://www.googleapis.com/auth/drive.file';
 // 09/12/2026 (a planilha sincronizada): o e-mail entra no pedido ("openid email") só para conferir que o acesso é da
 // MESMA conta que entrou no portal — o Google não lê nem grava nada com ele.
 const ESCOPOS = ESCOPO_ARQUIVOS + ' openid email';
-const google = { cliente: null, lido: false, acesso: null, vale: 0, email: '', sessao: '', chavePicker: null, chaveConta: null, contaAcesso: null, contaVale: 0 };
+const google = { cliente: null, lido: false, acesso: null, vale: 0, email: '', sessao: '', chavePicker: null, chaveConta: null, contaAcesso: null, contaVale: 0,
+  temRefresh: false, temSessaoGoogle: false, ate: 0, diasGoogle: 7, renovandoP: null, timerRenovar: null };
 async function clienteGoogle() {
   if (!google.lido) {
     try {
@@ -684,11 +685,45 @@ async function clienteGoogle() {
         const j = await r.json();
         google.cliente = j.cliente || null; google.sessao = String(j.email || '').toLowerCase();
         google.chavePicker = j.chavePicker || null; google.chaveConta = j.chaveMesa || null;
+        google.temRefresh = !!j.temRefresh; google.temSessaoGoogle = !!j.temSessaoGoogle;
+        google.ate = +j.ateGoogle || 0; google.diasGoogle = +j.diasGoogle || 7;
       }
     } catch (e) { google.cliente = null; }
     google.lido = true;
   }
   return google.cliente;
+}
+function agendarRenovacaoGoogle() {
+  clearTimeout(google.timerRenovar); google.timerRenovar = null;
+  if (!google.temRefresh || !google.vale) return;
+  const falta = Math.max(30000, google.vale - Date.now() - 180000);
+  google.timerRenovar = setTimeout(() => { googleRenovarSilencioso().catch(() => {}); }, falta);
+}
+/** 13/12/2026: renova silenciosamente o acesso ao Google pelo cookie cifrado de 7 dias (sem abrir pop-up). */
+async function googleRenovarSilencioso() {
+  await clienteGoogle();
+  if (!google.temRefresh) return false;
+  if (google.renovandoP) return google.renovandoP;
+  google.renovandoP = (async () => {
+    try {
+      const r = await fetch(BASE + 'google-renovar', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}' });
+      if (!r.ok) return false;
+      const j = await r.json().catch(() => ({}));
+      if (j && j.ok && j.access_token) {
+        google.acesso = j.access_token;
+        google.vale = Date.now() + (Math.max(60, +j.expires_in || 3600) - 60) * 1000;
+        google.email = String(j.email || google.sessao || '').toLowerCase();
+        google.ate = +j.ate || google.ate || 0;
+        google.temSessaoGoogle = true;
+        agendarRenovacaoGoogle();
+        return true;
+      }
+      if (j && j.vencido) { google.temSessaoGoogle = false; google.ate = 0; }
+      return false;
+    } catch (e) { return false; }
+    finally { google.renovandoP = null; }
+  })();
+  return google.renovandoP;
 }
 let gisP = null;
 const gis = () => (gisP || (gisP = new Promise((ok, falha) => {
@@ -698,10 +733,42 @@ const gis = () => (gisP || (gisP = new Promise((ok, falha) => {
   sc.onerror = () => { gisP = null; falha('Não consegui carregar o login do Google.'); };
   document.head.appendChild(sc);
 })));
-async function googleEntrar() {
+async function googleEntrar(opts) {
+  opts = opts || {};
   const cliente = await clienteGoogle();
   if (!cliente) throw 'O Google Docs ainda não está disponível nesta página.';
+  // 13/12/2026: se o cookie cifrado de 7 dias ainda vale, renova silenciosamente sem abrir janela nenhuma
+  if (!opts.forcarPopup && google.temRefresh && await googleRenovarSilencioso()) {
+    return { email: google.email };
+  }
   const oauth2 = await gis();
+  if (google.temRefresh && typeof oauth2.initCodeClient === 'function') {
+    const dica = google.sessao && google.sessao !== 'local' ? google.sessao : undefined;
+    const rCode = await new Promise((ok, falha) => {
+      const cc = oauth2.initCodeClient({
+        client_id: cliente, scope: ESCOPOS, ux_mode: 'popup',
+        login_hint: dica, select_account: !dica,
+        callback: (r) => (r && r.code ? ok(r) : falha('O Google não deu a permissão.')),
+        error_callback: (e) => falha(e && e.type === 'popup_closed' ? 'A janela do Google foi fechada antes de dar a permissão.'
+          : e && e.type === 'popup_failed_to_open' ? 'O navegador barrou a janela do Google: libere os pop-ups deste site e tente de novo.'
+          : 'O login do Google falhou.'),
+      });
+      cc.requestCode();
+    });
+    const r = await fetch(BASE + 'google-trocar', {
+      method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: rCode.code }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok || !j.access_token) throw (j && j.msg) || 'Não consegui concluir o acesso de 7 dias ao Google.';
+    google.acesso = j.access_token;
+    google.vale = Date.now() + (Math.max(60, +j.expires_in || 3600) - 60) * 1000;
+    google.email = String(j.email || google.sessao || '').toLowerCase();
+    google.ate = +j.ate || 0;
+    google.temSessaoGoogle = !!google.ate;
+    agendarRenovacaoGoogle();
+    return { email: google.email };
+  }
   const t = await new Promise((ok, falha) => {
     const tc = oauth2.initTokenClient({ client_id: cliente, scope: ESCOPOS, hint: google.sessao && google.sessao !== 'local' ? google.sessao : undefined,
       callback: (r) => (r && r.access_token ? ok(r) : falha('O Google não deu a permissão.')),
@@ -720,10 +787,11 @@ async function googleEntrar() {
   return { email };
 }
 const acessoVale = () => !!google.acesso && Date.now() < google.vale;
-/** Só a prova da conta (12/12/2026, o Claude do gabinete): "openid email", sem o Drive. Vale cerca de 1 hora. */
+/** Só a prova da conta (12/12/2026, o Claude do gabinete): "openid email", sem o Drive. Reaproveita o acesso de 7 dias se ativo. */
 async function googleEntrarConta() {
   const cliente = await clienteGoogle();
   if (!cliente) throw 'O login do Google não está disponível nesta página.';
+  if (acessoVale() || (google.temRefresh && await googleRenovarSilencioso())) return true;
   const oauth2 = await gis();
   const t = await new Promise((ok, falha) => {
     const tc = oauth2.initTokenClient({ client_id: cliente, scope: 'openid email', hint: google.sessao && google.sessao !== 'local' ? google.sessao : undefined,
@@ -743,7 +811,9 @@ async function googleDocsEnviar({ caminho, existente }) {
     window.open(link, '_blank', 'noopener');
     return { id: existente, link, feito: 'aberto' };
   }
-  if (!acessoVale()) throw 'O acesso ao Google venceu: clique de novo para dar a permissão.';
+  if (!acessoVale() && !(google.temRefresh && await googleRenovarSilencioso())) {
+    throw 'O acesso ao Google venceu: clique de novo para dar a permissão.';
+  }
   const fronteira = 'incognitus' + Math.random().toString(36).slice(2);
   const meta = JSON.stringify({ name: a.nome.replace(/\.docx$/i, ''), mimeType: 'application/vnd.google-apps.document' });
   const corpo = new Blob(['--' + fronteira + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta + '\r\n--' + fronteira +
@@ -817,16 +887,20 @@ async function mesaLer() {
 /** O que a sincronização (sinc.js) usa do Google e da guarda. */
 window.IncognitusGoogle = {
   entrar: googleEntrar,
+  renovar: googleRenovarSilencioso,
+  temRefresh: () => !!google.temRefresh,
+  ate: () => google.ate || 0,
   valido: acessoVale,
   token: () => (acessoVale() ? google.acesso : null),
-  invalidar: () => { google.acesso = null; google.vale = 0; },
+  invalidar: () => { google.acesso = null; google.vale = 0; clearTimeout(google.timerRenovar); google.timerRenovar = null; },
   cliente: clienteGoogle,
-  info: async () => { await clienteGoogle(); return { cliente: google.cliente, sessao: google.sessao, chavePicker: google.chavePicker, email: google.email }; },
+  info: async () => { await clienteGoogle(); return { cliente: google.cliente, sessao: google.sessao, chavePicker: google.chavePicker, email: google.email, temRefresh: google.temRefresh, ate: google.ate, diasGoogle: google.diasGoogle }; },
   ler: contaLer,
   gravar: contaGravar,
   entrarConta: googleEntrarConta,
   /** O Claude do gabinete: um pedido de administração ou de estado ao servidor, com a prova da conta. */
   gabinete: async (caminho, obj) => {
+    if (!acessoVale() && google.temRefresh && google.temSessaoGoogle) await googleRenovarSilencioso();
     const tok = acessoVale() ? google.acesso : (google.contaAcesso && Date.now() < google.contaVale ? google.contaAcesso : '');
     const r = await pedirGabinete(caminho, JSON.stringify(Object.assign({}, obj || {}, { google: tok })));
     const j = await r.json().catch(() => ({}));
@@ -1248,8 +1322,10 @@ const comandos = {
   ia_situacao: async () => {
     const chavesIa = {};
     for (const p of PROVEDORES) { const c = await lerChaveIa(p); chavesIa[p] = { guardada: !!c, fim: c ? c.slice(-4) : '' }; }
-    const vale = acessoVale();
-    return { chave: chavesIa.anthropic, chaves: chavesIa, google: { configurado: !!(await clienteGoogle()), entrou: vale, email: google.email, drive: false, escrever: vale } };
+    const configurado = !!(await clienteGoogle());
+    let vale = acessoVale();
+    if (!vale && google.temRefresh && google.temSessaoGoogle) vale = await googleRenovarSilencioso();
+    return { chave: chavesIa.anthropic, chaves: chavesIa, google: { configurado, entrou: vale, email: google.email, drive: false, escrever: vale } };
   },
   ia_chave_guardar: async ({ chave, provedor }) => {
     const c = String(chave || '').trim();
@@ -1263,7 +1339,12 @@ const comandos = {
   ia_enviar: (args) => iaEnviar(args),
   ia_google_entrar: ({ escrever }) => (escrever ? googleEntrar() : naoNaWeb('o login do Google para ler o Drive')),
   ia_google_cancelar: () => null,
-  ia_google_sair: () => { if (google.acesso && window.google && window.google.accounts) window.google.accounts.oauth2.revoke(google.acesso, () => {}); google.acesso = null; },
+  ia_google_sair: async () => {
+    clearTimeout(google.timerRenovar); google.timerRenovar = null;
+    if (google.acesso && window.google && window.google.accounts) window.google.accounts.oauth2.revoke(google.acesso, () => {});
+    google.acesso = null; google.vale = 0; google.ate = 0; google.temSessaoGoogle = false;
+    try { await fetch(BASE + 'google-sair', { method: 'POST', credentials: 'same-origin' }); } catch (e) { /* nada */ }
+  },
   ia_gdocs_enviar: (args) => googleDocsEnviar(args),
   ia_prompt_ler: async ({ fonte }) => {
     const f = String(fonte || '').trim();
@@ -1312,6 +1393,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
   document.body.appendChild(b);
+});
+// quando o computador acorda ou a aba volta para frente, garante que o token de 7 dias siga renovado
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && google.temRefresh && google.temSessaoGoogle && (!google.acesso || Date.now() > google.vale - 180000)) {
+    googleRenovarSilencioso().catch(() => {});
+  }
 });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 

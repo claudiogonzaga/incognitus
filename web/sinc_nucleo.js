@@ -67,7 +67,7 @@ const TIPOS = {
   oficios: { campos: CAMPOS_OFICIOS, ident: ['NUMERO_OFICIO'], status: true, rotulo: 'NUMERO_OFICIO', soLeitura: true },
   atas: { campos: CAMPOS_ATAS, ident: ['SIMP'], status: false, rotulo: 'SIMP', soLeitura: true },
 };
-const ABA_OFICIOS = 'OFICIOS', ABA_ATAS = 'ATAS_E_ATENDIMENTOS', ABA_ATAS_ANTIGA = 'ATENDIMENTOS';
+const ABA_ANPP = 'MINUTAS_ANPP_ANPC', ABA_OFICIOS = 'OFICIOS', ABA_ATAS = 'ATAS_E_ATENDIMENTOS', ABA_ATAS_ANTIGA = 'ATENDIMENTOS';
 /** O nome de uma aba para comparar: sem acento, em maiúsculas, o que não é letra nem número vira "_" ("Ofícios" → OFICIOS). */
 function nomeDeAba(nome) {
   return String(nome || '').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
@@ -79,12 +79,14 @@ function tipoDaAba(nome) {
   return n === ABA_OFICIOS || n === 'OFICIO' ? 'oficios'
     : (n === ABA_ATAS || n === ABA_ATAS_ANTIGA || n === 'ATENDIMENTOS_E_ATAS' || n === 'ATAS') ? 'atas' : 'padrao';
 }
-/** A guia da Mesa em que as linhas de uma aba aparecem (o nome da aba do Graphé): OFICIOS, ATAS_E_ATENDIMENTOS, EXTRA ou JUDICIAL. */
+/** A guia da Mesa em que as linhas de uma aba aparecem (o nome da aba do Graphé): OFICIOS, ATAS_E_ATENDIMENTOS, MINUTAS_ANPP_ANPC, EXTRA ou JUDICIAL. */
 function guiaDaAba(nome) {
   const t = tipoDaAba(nome);
   if (t === 'oficios') return ABA_OFICIOS;
   if (t === 'atas') return ABA_ATAS;
-  return /^EXTRA(JUDICIAL)?$/.test(nomeDeAba(nome)) ? 'EXTRA' : 'JUDICIAL';
+  const n = nomeDeAba(nome);
+  if (n === ABA_ANPP || /^MINUTAS?_ANPP(_ANPC)?$/.test(n) || n === 'ANPP_ANPC') return ABA_ANPP;
+  return /^EXTRA(JUDICIAL)?$/.test(n) ? 'EXTRA' : 'JUDICIAL';
 }
 /** A aba pode ser sincronizada? Tem a coluna do número e, onde o tipo pede, o STATUS (o ID_ATO o Incognitus pode criar). */
 function abaServe(rel) {
@@ -303,7 +305,7 @@ function idDaPlanilha(texto) {
   return m ? m[1] : null;
 }
 
-const api = { CAMPOS, TIPOS, ABA_OFICIOS, ABA_ATAS, tipoDaAba, guiaDaAba, nomeDeAba, abaServe, ativa, oficioEnviado, horaTexto, ID, STATUS_INATIVOS, nomeDoCabecalho, validarContrato, camposDaAba, indexarLinhas, valoresDaLinha,
+const api = { CAMPOS, TIPOS, ABA_ANPP, ABA_OFICIOS, ABA_ATAS, tipoDaAba, guiaDaAba, nomeDeAba, abaServe, ativa, oficioEnviado, horaTexto, ID, STATUS_INATIVOS, nomeDoCabecalho, validarContrato, camposDaAba, indexarLinhas, valoresDaLinha,
   normalizar, paraMesa, paraCelula, juntarLinha, dataIso, serialParaIso, isoParaSerial, dataBr, idAtoNovo, horaCuiaba,
   letra, idDaPlanilha, ehInativo };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

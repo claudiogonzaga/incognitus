@@ -158,6 +158,10 @@ t('o nome da aba: sem acento e sem caixa; a guia de cada aba', () => {
   assert.equal(N.tipoDaAba('ATAS_E_ATENDIMENTOS'), 'atas'); assert.equal(N.tipoDaAba('Atendimentos e atas'), 'atas'); assert.equal(N.tipoDaAba('ATENDIMENTOS'), 'atas');
   assert.equal(N.tipoDaAba('EXTRA'), 'padrao'); assert.equal(N.tipoDaAba('OFICIOS_arq'), 'padrao');
   assert.equal(N.guiaDaAba('JUDICIAL'), 'JUDICIAL'); assert.equal(N.guiaDaAba('EXTRA'), 'EXTRA'); assert.equal(N.guiaDaAba('OFICIOS'), 'OFICIOS');
+  assert.equal(N.ABA_ANPP, 'MINUTAS_ANPP_ANPC');
+  assert.equal(N.tipoDaAba('MINUTAS_ANPP_ANPC'), 'padrao');
+  assert.equal(N.guiaDaAba('MINUTAS_ANPP_ANPC'), 'MINUTAS_ANPP_ANPC');
+  assert.equal(N.guiaDaAba('minutas anpp anpc'), 'MINUTAS_ANPP_ANPC');
   assert.equal(N.guiaDaAba('ATAS_E_ATENDIMENTOS'), 'ATAS_E_ATENDIMENTOS'); assert.equal(N.guiaDaAba('CASOS'), 'JUDICIAL'); assert.equal(N.guiaDaAba('EXTRA_arq'), 'JUDICIAL');
 });
 t('a aba serve para sincronizar?', () => {

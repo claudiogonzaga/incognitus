@@ -17,8 +17,9 @@ if (!N || !G) return;
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files/';
 const DIARIO = 'SINC_INCOGNITUS';
-// 12/12/2026 (as guias da Mesa): as quatro abas de trabalho do Graphé. OFICIOS e ATAS_E_ATENDIMENTOS só descem (sinc_nucleo.js).
-const ABAS_PADRAO = ['JUDICIAL', 'EXTRA', N.ABA_OFICIOS, N.ABA_ATAS];
+// 12/12/2026 (as guias da Mesa) + 13/12/2026 (MINUTAS_ANPP_ANPC): as cinco abas de trabalho do Graphé.
+// OFICIOS e ATAS_E_ATENDIMENTOS só descem (sinc_nucleo.js); JUDICIAL, EXTRA e MINUTAS_ANPP_ANPC sincronizam nos dois sentidos.
+const ABAS_PADRAO = ['JUDICIAL', 'EXTRA', N.ABA_ANPP, N.ABA_OFICIOS, N.ABA_ATAS];
 const ehPadrao = (aba) => N.tipoDaAba(aba) === 'padrao';
 const M = () => window.SkiaMesa;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -73,11 +74,20 @@ function avisarOutrasAbas(tipo) {
 }
 
 // ── o Google ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+const duracaoAcesso = () => (G.temRefresh && G.temRefresh() ? 'dura 1 semana' : 'dura cerca de 1 hora');
+async function garantirToken() {
+  let tk = G.token();
+  if (!tk && typeof G.renovar === 'function') {
+    try { if (await G.renovar()) tk = G.token(); } catch (e) { tk = null; }
+  }
+  return tk;
+}
 async function api(url, op) {
   op = op || {};
-  const tk = G.token();
-  if (!tk) throw erro('pausado', 'O acesso ao Google venceu (dura cerca de 1 hora): clique em Reconectar.');
+  let tk = await garantirToken();
+  if (!tk) throw erro('pausado', 'O acesso ao Google venceu (' + duracaoAcesso() + '): clique em Reconectar.');
   const metodo = (op.method || 'GET').toUpperCase(), podeTentar = metodo === 'GET';
+  let renovou401 = false;
   for (let t = 0; ; t++) {
     let r;
     try {
@@ -92,6 +102,10 @@ async function api(url, op) {
     try { m = ((await r.json()).error || {}).message || ''; } catch (e) { m = ''; }
     if (r.status === 401) {
       if (G.invalidar) G.invalidar();
+      if (!renovou401 && typeof G.renovar === 'function') {
+        renovou401 = true;
+        try { if (await G.renovar() && G.token()) { tk = G.token(); continue; } } catch (e) { /* cai no pausado */ }
+      }
       throw erro('pausado', 'O acesso ao Google venceu: clique em Reconectar.');
     }
     if (r.status === 429 || (r.status >= 500 && r.status < 600)) {
@@ -133,11 +147,17 @@ async function lerPlanilha() {
   const props = {};
   (meta.sheets || []).forEach((s) => { props[s.properties.title] = s.properties; });
   if (meta.properties && meta.properties.title && est.lig.nome !== meta.properties.title) { est.lig.nome = meta.properties.title; salvar(); }
-  // a ligação feita antes das guias (só JUDICIAL e EXTRA) ganha as outras abas do Graphé que a planilha tiver; depois que a
-  // pessoa escolheu as abas (13/12/2026, `escolhida`), vale só o que ela marcou
+  // a ligação feita antes das guias (só JUDICIAL e EXTRA) ganha as outras abas do Graphé que a planilha tiver;
+  // depois que a pessoa escolheu as abas (`escolhida`), vale o que ela marcou — mas a aba nova MINUTAS_ANPP_ANPC
+  // entra automaticamente nas conexões do Graphé que têm EXTRA, salvo se a pessoa a desmarcou expressamente.
   if (!est.lig.escolhida && est.lig.abas.some((a) => a === 'JUDICIAL' || a === 'EXTRA')) {
     const novas = ABAS_PADRAO.filter((a) => props[a] && !est.lig.abas.includes(a));
     if (novas.length) { est.lig.abas = est.lig.abas.concat(novas); salvar(); }
+  } else if (est.lig.escolhida && est.lig.abas.includes('EXTRA') && props[N.ABA_ANPP] &&
+      !est.lig.abas.includes(N.ABA_ANPP) && !(est.lig.desmarcadas || []).includes(N.ABA_ANPP)) {
+    const ix = est.lig.abas.indexOf('EXTRA');
+    est.lig.abas.splice(ix + 1, 0, N.ABA_ANPP);
+    salvar();
   }
   const nomes = est.lig.abas.filter((n) => props[n]);
   est.gids = {};
@@ -477,7 +497,9 @@ async function sonda() {
 async function ciclo(forcar) {
   if (est.rodando && rodandoGen === est.geracao) { est.pendente = true; return; }
   if (!est.lig) return situ('desligado');
-  if (!G.valido()) return situ('pausado', 'Clique em Reconectar para voltar a sincronizar.');
+  if (!G.valido() && !(typeof G.renovar === 'function' && await G.renovar() && G.valido())) {
+    return situ('pausado', 'Clique em Reconectar para voltar a sincronizar.');
+  }
   const gen = est.geracao;
   est.rodando = true; rodandoGen = gen;
   let tinhaLocal = false;
@@ -555,7 +577,7 @@ function desenharFaixa() {
   const fim = ' A Mesa só mostra os casos com acesso à planilha' + (est.ultima ? ' (última leitura: ' + dataHora(est.ultima) + ').' : '.');
   let t, bt, extra = '';
   if (est.situacao === 'atencao') { t = est.msg; bt = ['escolher', 'Escolher as abas']; }
-  else if (est.situacao === 'pausado') { t = 'Sem acesso à planilha' + qual + ': o acesso ao Google venceu (dura cerca de 1 hora).' + fim; bt = ['reconectar', 'Reconectar']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
+  else if (est.situacao === 'pausado') { t = 'Sem acesso à planilha' + qual + ': o acesso ao Google venceu (' + duracaoAcesso() + ').' + fim; bt = ['reconectar', 'Reconectar']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
   else if (est.situacao === 'sem-acesso') { t = 'Sem acesso à planilha' + qual + ': o Incognitus perdeu a permissão de abri-la.' + fim; bt = ['drive', 'Escolher no Drive']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
   else { t = 'Sem acesso à planilha' + qual + ': ' + (est.msg || 'a leitura falhou.') + fim; bt = ['agora', 'Tentar de novo']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
   faixa.innerHTML = '<span>⚠ ' + esc(t) + '</span><button type="button" class="pequeno" data-sinc-faixa="' + bt[0] + '">' + bt[1] + '</button>' + extra;
@@ -585,10 +607,11 @@ function desenharJanela() {
       (L ? '<button type="button" class="ghost" data-sinc="cancelar-troca">Cancelar</button>' : '<button type="button" class="ghost" data-sinc="criar">Criar uma planilha nova</button>') + '</div>';
   } else {
     h += '<p><b>' + esc(L.nome || 'Planilha') + '</b> · <a href="https://docs.google.com/spreadsheets/d/' + esc(L.arquivo) + '/edit" target="_blank" rel="noopener">abrir</a></p>';
-    h += '<p class="suave">' + esc(est.msg || (est.situacao === 'em dia' ? 'Em dia' : est.situacao)) + ' · última leitura ' + quando(est.ultima) + '</p>';
+    h += '<p class="suave">' + esc(est.msg || (est.situacao === 'em dia' ? 'Em dia' : est.situacao)) + ' · última leitura ' + quando(est.ultima) +
+      (G.ate && G.ate() > Date.now() ? ' · acesso Google até ' + dataHora(G.ate()) : '') + '</p>';
     if (['pausado', 'sem-acesso'].includes(est.situacao)) h += '<div class="linha"><button type="button" data-sinc="' + (est.situacao === 'pausado' ? 'reconectar' : 'drive') + '">' +
       (est.situacao === 'pausado' ? 'Reconectar' : 'Escolher no Drive') + '</button></div>';
-    if (est.temDiario === false && L.abas.some((a) => a === 'JUDICIAL' || a === 'EXTRA')) {
+    if (est.temDiario === false && L.abas.some((a) => a === 'JUDICIAL' || a === 'EXTRA' || a === N.ABA_ANPP)) {
       h += '<p class="sinc-aviso-diario">Esta planilha ainda não tem a aba oculta <b>SINC_INCOGNITUS</b>: o Incognitus lê e grava as células, mas os efeitos automáticos do Graphé (datas, ciclos, ordenação, tirar amarelo) só rodam depois de executar no menu da planilha: <b>Φ GRAPHE → Configurações → 🔗 Incognitus: preparar a planilha</b>.</p>';
     }
     h += '<h3>Abas sincronizadas</h3><ul class="sinc-lista">' + L.abas.map((a) => {
@@ -644,6 +667,7 @@ async function ligarA(alvo) {
   if (!alvo) return;
   if (!alvo.abas || !alvo.abas.length) return abrirEscolha(alvo.arquivo, null);
   const lig = { arquivo: alvo.arquivo, nome: alvo.nome || '', abas: alvo.abas.slice(), escolhida: true };
+  if (Array.isArray(alvo.desmarcadas)) lig.desmarcadas = alvo.desmarcadas.slice();
   const antes = est.lig;
   est.lig = lig;
   try {
@@ -727,10 +751,11 @@ async function acao(qual, el) {
       if (!dlg || !dlg.open) abrirJanela();
     } else if (qual === 'confirmar-abas') {
       const E = est.escolha, abas = E ? E.abas.filter((a) => a.serve && a.marcada).map((a) => a.titulo) : [];
+      const desmarcadas = E ? E.abas.filter((a) => a.serve && !a.marcada).map((a) => a.titulo) : [];
       if (!E) return;
       if (!abas.length) return msgJanela('Marque pelo menos uma aba.', true);
       if (!G.valido()) await G.entrar();
-      await ligarA({ arquivo: E.arquivo, nome: E.nome, abas });
+      await ligarA({ arquivo: E.arquivo, nome: E.nome, abas, desmarcadas });
     } else if (qual === 'cancelar-abas') {
       est.escolha = null;
     } else if (qual === 'reconectar') {
@@ -813,7 +838,13 @@ async function iniciar() {
   }
   situ(est.lig ? 'pausado' : 'desligado', est.lig ? 'Clique para reconectar ao Google e voltar a sincronizar.' : '');
   try { M().desenhar(); } catch (e) { /* nada */ }   // a ligação acabou de ser lida da guarda: sem acesso, a Mesa fecha já
-  if (est.lig) { try { G.cliente().catch(() => {}); } catch (e) { /* nada */ } }
+  if (est.lig) {
+    try { await G.cliente(); } catch (e) { /* nada */ }
+    // 13/12/2026: se há cookie cifrado de 7 dias no portal, reconecta silenciosamente na abertura (sem nenhum clique)
+    if (typeof G.renovar === 'function') {
+      try { if (await G.renovar() && G.valido()) await ciclo(true); } catch (e) { /* fica pausado */ }
+    }
+  }
   // 13/12/2026: o acesso do Google dura cerca de 1 hora e renová-lo pede um gesto da pessoa. Em vez de esperar que ela veja
   // o selo "reconectar" (e a Mesa ficar velha sem ninguém notar), o primeiro clique na página, em qualquer lugar, renova.
   document.addEventListener('click', (ev) => {
