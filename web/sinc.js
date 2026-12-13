@@ -32,9 +32,11 @@ const est = {
   ajustes: { novasSozinho: false, renovarSozinho: true },
   relatorio: {},        // { ABA: relatório do contrato }
   gids: {},             // { ABA: sheetId } — para o link "abrir na planilha" de cada guia
-  situacao: 'desligado', msg: '', ultima: 0, versao: null, lidoEm: 0,
+  situacao: 'desligado', msg: '', ultima: 0, versao: null, lidoEm: 0, temDiario: null, trocando: false, geracao: 0,
   rodando: false, pendente: false, local: false, mexeuEm: Date.now(), timer: null, guardar: null, sessao: '',
+  _espera: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
+let rodandoGen = 0, canal = null;
 
 function erro(tipo, msg) { const e = new Error(msg); e.tipo = tipo; return e; }
 // 13/12/2026 (pedido do usuário: "quando o Incognitus perde a conexão com a tabela, ele não deve mostrar nada ... só mostra
@@ -57,11 +59,17 @@ async function carregar() {
     if (t) { const j = JSON.parse(t); Object.assign(est, { lig: j.lig || null, espelho: j.espelho || {}, conflitos: j.conflitos || [], ordem: j.ordem || {}, ultima: +j.ultima || 0, ajustes: Object.assign(est.ajustes, j.ajustes || {}) }); }
   } catch (e) { /* começa do zero */ }
 }
-function salvar() {
+function gravarSinc() {
+  return G.gravar('sinc', JSON.stringify({ lig: est.lig, espelho: est.espelho, conflitos: est.conflitos.slice(-200), ordem: est.ordem, ultima: est.ultima, ajustes: est.ajustes })).catch(() => {});
+}
+function salvar(imediato) {
   clearTimeout(est.guardar);
-  est.guardar = setTimeout(() => {
-    G.gravar('sinc', JSON.stringify({ lig: est.lig, espelho: est.espelho, conflitos: est.conflitos.slice(-200), ordem: est.ordem, ultima: est.ultima, ajustes: est.ajustes })).catch(() => {});
-  }, 300);
+  if (imediato) { est.guardar = null; return gravarSinc(); }
+  est.guardar = setTimeout(gravarSinc, 300);
+}
+function avisarOutrasAbas(tipo) {
+  if (!canal) return;
+  try { canal.postMessage({ tipo, arquivo: est.lig ? est.lig.arquivo : null, abas: est.lig ? est.lig.abas.slice() : [] }); } catch (e) { /* nada */ }
 }
 
 // ── o Google ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -69,23 +77,54 @@ async function api(url, op) {
   op = op || {};
   const tk = G.token();
   if (!tk) throw erro('pausado', 'O acesso ao Google venceu (dura cerca de 1 hora): clique em Reconectar.');
-  let r;
-  try {
-    r = await fetch(url, { method: op.method || 'GET', body: op.body ? JSON.stringify(op.body) : undefined,
-      headers: Object.assign({ authorization: 'Bearer ' + tk }, op.body ? { 'content-type': 'application/json' } : {}) });
-  } catch (e) { throw erro('rede', 'Sem conexão com o Google. Tento de novo sozinho.'); }
-  if (r.ok) return r.status === 204 ? null : r.json();
-  let m = '';
-  try { m = ((await r.json()).error || {}).message || ''; } catch (e) { m = ''; }
-  if (r.status === 401) throw erro('pausado', 'O acesso ao Google venceu: clique em Reconectar.');
-  if (r.status === 429) throw erro('rede', 'O Google pediu um intervalo. Tento de novo em um minuto.');
-  if ((r.status === 403 || r.status === 404) && !/has not been used|disabled|API key/i.test(m)) {
-    throw erro('sem-acesso', 'O Incognitus não tem acesso a esta planilha. Clique em "Escolher no Drive" e confirme a planilha no seletor do Google.');
+  const metodo = (op.method || 'GET').toUpperCase(), podeTentar = metodo === 'GET';
+  for (let t = 0; ; t++) {
+    let r;
+    try {
+      r = await fetch(url, { method: metodo, body: op.body ? JSON.stringify(op.body) : undefined,
+        headers: Object.assign({ authorization: 'Bearer ' + tk }, op.body ? { 'content-type': 'application/json' } : {}) });
+    } catch (e) {
+      if (podeTentar && t < 2) { await est._espera(t === 0 ? 800 : 2000); continue; }
+      throw erro('rede', 'Sem conexão com o Google. Tento de novo sozinho.');
+    }
+    if (r.ok) return r.status === 204 ? null : r.json();
+    let m = '';
+    try { m = ((await r.json()).error || {}).message || ''; } catch (e) { m = ''; }
+    if (r.status === 401) {
+      if (G.invalidar) G.invalidar();
+      throw erro('pausado', 'O acesso ao Google venceu: clique em Reconectar.');
+    }
+    if (r.status === 429 || (r.status >= 500 && r.status < 600)) {
+      if (podeTentar && t < 2) { await est._espera(t === 0 ? 800 : 2000); continue; }
+      throw erro('rede', r.status === 429 ? 'O Google pediu um intervalo. Tento de novo em breve.'
+        : 'O Google está temporariamente indisponível (' + r.status + (m ? ': ' + m : '') + '). Tento de novo sozinho.');
+    }
+    if ((r.status === 403 || r.status === 404) && !/has not been used|disabled|API key/i.test(m)) {
+      throw erro('sem-acesso', 'O Incognitus não tem acesso a esta planilha. Clique em "Escolher no Drive" e confirme a planilha no seletor do Google.');
+    }
+    throw erro('erro', 'O Google respondeu ' + r.status + (m ? ': ' + m : '') + '.');
   }
-  throw erro('erro', 'O Google respondeu ' + r.status + (m ? ': ' + m : '') + '.');
 }
 const aspas = (aba) => "'" + String(aba).replace(/'/g, "''") + "'";
 const enc = encodeURIComponent;
+/** Lê muitos intervalos em lotes curtos (evita URL longa demais e reduz 503 em planilhas grandes). */
+async function batchGet(id, ranges, extra) {
+  const out = [], base = SHEETS + id + '/values:batchGet?' + (extra ? extra + '&' : '');
+  let lote = [], tam = base.length;
+  const enviar = async () => {
+    if (!lote.length) return;
+    const j = await api(base + lote.join('&'));
+    out.push(...(j.valueRanges || []));
+    lote = []; tam = base.length;
+  };
+  for (const rg of ranges) {
+    const p = 'ranges=' + enc(rg);
+    if (lote.length && (lote.length >= 20 || tam + p.length + 1 > 1500)) await enviar();
+    lote.push(p); tam += p.length + 1;
+  }
+  await enviar();
+  return { valueRanges: out };
+}
 
 /** Lê as abas ligadas: o cabeçalho e só as colunas do contrato. { abas: { ABA: { sheetId, rel, defs, linhas, ix } }, diario } */
 async function lerPlanilha() {
@@ -105,7 +144,7 @@ async function lerPlanilha() {
   nomes.forEach((n) => { est.gids[n] = props[n].sheetId; });
   const out = { abas: {}, diario: props[DIARIO] ? props[DIARIO].sheetId : null, faltam: est.lig.abas.filter((n) => !props[n]) };
   if (!nomes.length) return out;
-  const cab = await api(SHEETS + id + '/values:batchGet?' + nomes.map((n) => 'ranges=' + enc(aspas(n) + '!1:1')).join('&'));
+  const cab = await batchGet(id, nomes.map((n) => aspas(n) + '!1:1'));
   const pedidos = [];
   nomes.forEach((n, k) => {
     const h = ((cab.valueRanges[k] || {}).values || [[]])[0] || [];
@@ -119,8 +158,8 @@ async function lerPlanilha() {
     for (const c of cols) pedidos.push({ aba: n, col: c });
   });
   if (pedidos.length) {
-    const vr = await api(SHEETS + id + '/values:batchGet?majorDimension=COLUMNS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&' +
-      pedidos.map((p) => 'ranges=' + enc(aspas(p.aba) + '!' + N.letra(p.col) + '2:' + N.letra(p.col))).join('&'));
+    const vr = await batchGet(id, pedidos.map((p) => aspas(p.aba) + '!' + N.letra(p.col) + '2:' + N.letra(p.col)),
+      'majorDimension=COLUMNS&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
     pedidos.forEach((p, k) => {
       const col = (((vr.valueRanges[k] || {}).values || [])[0]) || [], linhas = out.abas[p.aba].linhas;
       col.forEach((v, i) => { (linhas[i] = linhas[i] || [])[p.col] = v; });
@@ -150,7 +189,18 @@ const temAutos = (rec) => !!(rec.local && rec.local.mapa);
 const ligadoAquiSeguro = (rec) => !!(est.lig && rec && rec.planilha && rec.planilha.arquivo === est.lig.arquivo && rec.planilha.idAto);
 
 function juntarTudo(pl) {
-  const mesa = M(), recs = Object.values(mesa.casos());
+  const mesa = M();
+  // limpa eventuais sobras de outra planilha ou de aba desmarcada (ex.: troca feita em outra aba ou recarga antes do timer)
+  let limpou = false;
+  for (const r of Object.values(mesa.casos())) {
+    if (!r || !r.planilha) continue;
+    if (r.planilha.arquivo !== est.lig.arquivo || !est.lig.abas.includes(r.planilha.aba)) {
+      if (!temAutos(r)) mesa.remover(r.id); else delete r.planilha;
+      limpou = true;
+    }
+  }
+  if (limpou) mesa.gravar();
+  const recs = Object.values(mesa.casos());
   const porChave = {};
   for (const r of recs) if (ligadoAqui(r)) porChave[r.planilha.aba + '|' + r.planilha.idAto] = r;
   const vistos = new Set(), escritas = [], semLinha = [];
@@ -197,6 +247,9 @@ function juntarTudo(pl) {
         esp[x.campo] = N.normalizar(d, plan[x.campo]);
         const quem = rec.campos[x.campo] && rec.campos[x.campo].por;
         escritas.push({ aba: a.nome, sheetId: a.sheetId, id, def: d, de: plan[x.campo], para: x.para, origem: quem === 'IA' ? 'IA' : 'pessoa', chave });
+      }
+      if (!temAutos(rec) && !N.ativa(tipo, esp, hoje) && !j.paraPlanilha.length && !j.conflitos.length) {
+        mesa.remover(rec.id); delete est.espelho[chave]; continue;
       }
       est.espelho[chave] = esp;
     }
@@ -404,14 +457,16 @@ async function escolherNoDrive(idSugerido) {
   return new Promise((ok0) => {
     const ok = (x) => ok0(volta(x));
     const vista = new P.DocsView(P.ViewId.SPREADSHEETS).setMode(P.DocsViewMode.LIST);
+    if (typeof vista.setIncludeFolders === 'function') vista.setIncludeFolders(true);
     if (idSugerido && typeof vista.setFileIds === 'function') vista.setFileIds(idSugerido);
-    const seletor = new P.PickerBuilder().addView(vista).setOAuthToken(G.token()).setDeveloperKey(info.chavePicker)
+    const builder = new P.PickerBuilder().addView(vista).setOAuthToken(G.token()).setDeveloperKey(info.chavePicker)
       .setAppId(String(info.cliente || '').split('-')[0]).setOrigin(location.origin).setLocale('pt-BR').setTitle('Escolha a planilha do Incognitus')
       .setCallback((d) => {
         if (d.action === P.Action.PICKED && d.docs && d.docs[0]) ok({ arquivo: d.docs[0].id, nome: d.docs[0].name });
         else if (d.action === P.Action.CANCEL) ok(null);
-      }).build();
-    seletor.setVisible(true);
+      });
+    if (P.Feature && P.Feature.SUPPORT_DRIVES && typeof builder.enableFeature === 'function') builder.enableFeature(P.Feature.SUPPORT_DRIVES);
+    builder.build().setVisible(true);
   });
 }
 
@@ -420,35 +475,49 @@ async function sonda() {
   try { const j = await api(DRIVE + est.lig.arquivo + '?fields=version'); return j.version; } catch (e) { if (e.tipo === 'pausado') throw e; return null; }
 }
 async function ciclo(forcar) {
-  if (est.rodando) { est.pendente = true; return; }
+  if (est.rodando && rodandoGen === est.geracao) { est.pendente = true; return; }
   if (!est.lig) return situ('desligado');
   if (!G.valido()) return situ('pausado', 'Clique em Reconectar para voltar a sincronizar.');
-  est.rodando = true;
+  const gen = est.geracao;
+  est.rodando = true; rodandoGen = gen;
+  let tinhaLocal = false;
   try {
     const v = await sonda();
-    if (!forcar && !est.local && v && v === est.versao && Date.now() - est.lidoEm < 120000) { situ('em dia'); return; }
+    if (gen !== est.geracao) return;
+    if (!forcar && !est.local && est.situacao === 'em dia' && est.lidoEm > 0 && v && v === est.versao && Date.now() - est.lidoEm < 120000) return;
     situ('lendo');
+    tinhaLocal = est.local;
     est.local = false;
     const pl = await lerPlanilha();
+    if (gen !== est.geracao) return;
+    est.temDiario = pl.diario != null;
     est.semLinha = [];
     const r = juntarTudo(pl);
     est.semLinha = r.semLinha;
     if (r.escritas.length) { situ('enviando', r.escritas.length + ' célula(s)'); await gravar(pl, r.escritas); }
+    if (gen !== est.geracao) return;
     if (est.ajustes.novasSozinho && r.semLinha.length) await porNaPlanilha(r.semLinha.slice(0, 20));
-    est.versao = await sonda(); est.lidoEm = est.ultima = Date.now();
+    if (gen !== est.geracao) return;
+    est.versao = await sonda();
+    if (gen !== est.geracao) return;
+    est.lidoEm = est.ultima = Date.now();
     salvar();
     situ(pl.faltam.length ? 'atencao' : 'em dia', pl.faltam.length ? 'A planilha não tem a aba ' + pl.faltam.join(' e ') + ': abra Planilha → Escolher as abas.' : '');
   } catch (e) {
+    if (gen !== est.geracao) return;
+    if (tinhaLocal) est.local = true;
     situ(e.tipo || 'erro', (e && e.message) || String(e));
   } finally {
-    est.rodando = false;
-    try { M().desenhar(); } catch (e) { /* nada */ }
-    if (est.pendente) { est.pendente = false; agendar(1500); } else agendar(ritmo());
+    if (rodandoGen === gen) {
+      est.rodando = false;
+      try { M().desenhar(); } catch (e) { /* nada */ }
+      if (est.pendente) { est.pendente = false; agendar(1500); } else agendar(ritmo());
+    }
   }
 }
 function ritmo() {
   if (document.hidden || !est.lig) return null;
-  if (est.situacao === 'rede') return 60000;
+  if (est.situacao === 'rede') return 30000;
   if (['pausado', 'sem-acesso', 'erro'].includes(est.situacao)) return null;
   return Date.now() - est.mexeuEm > 300000 ? 60000 : 20000;
 }
@@ -456,15 +525,19 @@ function agendar(ms) { clearTimeout(est.timer); if (ms != null) est.timer = setT
 
 // ── o selo e a janela ───────────────────────────────────────────────────────────────────────────────────────────────
 let selo = null, dlg = null;
-const ROTULOS = { desligado: 'Planilha', lendo: 'Planilha · lendo…', enviando: 'Planilha · enviando…', 'em dia': 'Planilha · em dia',
-  pausado: 'Planilha · reconectar', 'sem-acesso': 'Planilha · sem acesso', rede: 'Planilha · sem conexão', erro: 'Planilha · erro', atencao: 'Planilha · atenção' };
+const SUF_SITU = { desligado: '', lendo: 'lendo…', enviando: 'enviando…', 'em dia': 'em dia',
+  pausado: 'reconectar', 'sem-acesso': 'sem acesso', rede: 'sem conexão', erro: 'erro', atencao: 'atenção' };
+const nomeCurto = (n) => { const s = String(n || '').trim(); return s.length > 24 ? s.slice(0, 23) + '…' : s; };
 function desenharSelo() {
   if (!selo) return;
   const n = est.conflitos.length;
-  selo.textContent = (ROTULOS[est.situacao] || 'Planilha') + (n ? ' · ' + n + ' conflito' + (n > 1 ? 's' : '') : '');
-  selo.classList.toggle('sinc-alerta', ['pausado', 'sem-acesso', 'erro', 'atencao'].includes(est.situacao) || n > 0);
+  const base = est.lig && est.lig.nome ? nomeCurto(est.lig.nome) : 'Planilha';
+  const suf = SUF_SITU[est.situacao] || '';
+  selo.textContent = base + (suf ? ' · ' + suf : '') + (n ? ' · ' + n + ' conflito' + (n > 1 ? 's' : '') : '');
+  selo.classList.toggle('sinc-alerta', ['pausado', 'sem-acesso', 'erro', 'rede', 'atencao'].includes(est.situacao) || n > 0);
   selo.classList.toggle('sinc-ok', est.situacao === 'em dia' && !n);
-  selo.title = est.msg || (est.lig ? 'Sincronizando com ' + (est.lig.nome || 'a planilha') : 'Ligar a Mesa de trabalho a uma planilha do Google');
+  selo.title = (est.lig && est.lig.nome ? 'Planilha ligada: ' + est.lig.nome + (est.msg ? ' — ' + est.msg : '') : '')
+    || est.msg || 'Ligar a Mesa de trabalho a uma planilha do Google';
 }
 const quando = (ms) => { if (!ms) return 'ainda não'; const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? 'há ' + s + ' s' : s < 5400 ? 'há ' + Math.round(s / 60) + ' min' : s < 172800 ? 'há ' + Math.round(s / 3600) + ' h' : 'há ' + Math.round(s / 86400) + ' dias'; };
 const dataHora = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' às ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
@@ -478,13 +551,14 @@ function desenharFaixa() {
   const mostra = !!est.lig && PARADA.includes(est.situacao);
   faixa.hidden = !mostra;
   if (!mostra) return;
+  const qual = est.lig.nome ? ' «' + est.lig.nome + '»' : '';
   const fim = ' A Mesa só mostra os casos com acesso à planilha' + (est.ultima ? ' (última leitura: ' + dataHora(est.ultima) + ').' : '.');
-  let t, bt;
+  let t, bt, extra = '';
   if (est.situacao === 'atencao') { t = est.msg; bt = ['escolher', 'Escolher as abas']; }
-  else if (est.situacao === 'pausado') { t = 'Sem acesso à planilha: o acesso ao Google venceu (dura cerca de 1 hora).' + fim; bt = ['reconectar', 'Reconectar']; }
-  else if (est.situacao === 'sem-acesso') { t = 'Sem acesso à planilha: o Incognitus perdeu a permissão de abri-la.' + fim; bt = ['drive', 'Escolher no Drive']; }
-  else { t = 'Sem acesso à planilha: ' + (est.msg || 'a leitura falhou.') + fim; bt = ['agora', 'Tentar de novo']; }
-  faixa.innerHTML = '<span>⚠ ' + esc(t) + '</span><button type="button" class="pequeno" data-sinc-faixa="' + bt[0] + '">' + bt[1] + '</button>';
+  else if (est.situacao === 'pausado') { t = 'Sem acesso à planilha' + qual + ': o acesso ao Google venceu (dura cerca de 1 hora).' + fim; bt = ['reconectar', 'Reconectar']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
+  else if (est.situacao === 'sem-acesso') { t = 'Sem acesso à planilha' + qual + ': o Incognitus perdeu a permissão de abri-la.' + fim; bt = ['drive', 'Escolher no Drive']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
+  else { t = 'Sem acesso à planilha' + qual + ': ' + (est.msg || 'a leitura falhou.') + fim; bt = ['agora', 'Tentar de novo']; extra = '<button type="button" class="ghost pequeno" data-sinc-faixa="trocar-abrir">Trocar planilha</button>'; }
+  faixa.innerHTML = '<span>⚠ ' + esc(t) + '</span><button type="button" class="pequeno" data-sinc-faixa="' + bt[0] + '">' + bt[1] + '</button>' + extra;
 }
 const NOMES_CAMPOS = { status: 'Status', requerido: 'Requerido', autor: 'Autor', prazo: 'Prazo', urgencia: 'Urgência', proximoAto: 'Próximo ato',
   feedback: 'Feedback', feedbackIa: 'Feedback para a IA', modeloIa: 'Modelo da IA' };
@@ -502,17 +576,21 @@ function desenharJanela() {
         '<span class="suave">' + esc(a.rel.msg) + (a.padrao ? '' : ' · entra na guia ' + N.guiaDaAba(a.titulo)) + '</span></li>').join('') + '</ul>' +
       (outras.length ? '<details class="sinc-outras"><summary>' + outras.length + ' aba(s) sem a estrutura do Incognitus (não entram)</summary><p class="suave">' + outras.map((a) => esc(a.titulo)).join(' · ') + '</p></details>' : '') +
       '<div class="linha"><button type="button" data-sinc="confirmar-abas">Sincronizar estas abas</button><button type="button" class="ghost" data-sinc="cancelar-abas">Cancelar</button></div>';
-  } else if (!L) {
-    h += '<p>Ligue a Mesa de trabalho a uma planilha do Google que siga a estrutura do Incognitus (a do Graphé serve). Daí em diante, ' +
-      'o que mudar aqui muda na planilha, e o que mudar lá muda aqui. Só a sua conta do Google vê os dados: o navegador fala direto com o Google.</p>' +
+  } else if (!L || est.trocando) {
+    h += (L ? '<p>Planilha atual: <b>' + esc(L.nome || L.arquivo) + '</b>. Cole o link da nova planilha ou escolha no Drive (os casos só da planilha anterior saem da Mesa).</p>'
+      : '<p>Ligue a Mesa de trabalho a uma planilha do Google que siga a estrutura do Incognitus (a do Graphé serve). Daí em diante, ' +
+        'o que mudar aqui muda na planilha, e o que mudar lá muda aqui. Só a sua conta do Google vê os dados: o navegador fala direto com o Google.</p>') +
       '<label class="sinc-campo"><span>Link da planilha</span><input type="url" id="sinc_link" placeholder="https://docs.google.com/spreadsheets/d/…" spellcheck="false"></label>' +
-      '<div class="linha"><button type="button" data-sinc="ligar">Ligar</button><button type="button" class="ghost" data-sinc="drive">Escolher no Drive</button>' +
-      '<button type="button" class="ghost" data-sinc="criar">Criar uma planilha nova</button></div>';
+      '<div class="linha"><button type="button" data-sinc="ligar">Ligar</button><button type="button" class="ghost" data-sinc="trocar-drive">Escolher no Drive</button>' +
+      (L ? '<button type="button" class="ghost" data-sinc="cancelar-troca">Cancelar</button>' : '<button type="button" class="ghost" data-sinc="criar">Criar uma planilha nova</button>') + '</div>';
   } else {
     h += '<p><b>' + esc(L.nome || 'Planilha') + '</b> · <a href="https://docs.google.com/spreadsheets/d/' + esc(L.arquivo) + '/edit" target="_blank" rel="noopener">abrir</a></p>';
     h += '<p class="suave">' + esc(est.msg || (est.situacao === 'em dia' ? 'Em dia' : est.situacao)) + ' · última leitura ' + quando(est.ultima) + '</p>';
     if (['pausado', 'sem-acesso'].includes(est.situacao)) h += '<div class="linha"><button type="button" data-sinc="' + (est.situacao === 'pausado' ? 'reconectar' : 'drive') + '">' +
       (est.situacao === 'pausado' ? 'Reconectar' : 'Escolher no Drive') + '</button></div>';
+    if (est.temDiario === false && L.abas.some((a) => a === 'JUDICIAL' || a === 'EXTRA')) {
+      h += '<p class="sinc-aviso-diario">Esta planilha ainda não tem a aba oculta <b>SINC_INCOGNITUS</b>: o Incognitus lê e grava as células, mas os efeitos automáticos do Graphé (datas, ciclos, ordenação, tirar amarelo) só rodam depois de executar no menu da planilha: <b>Φ GRAPHE → Configurações → 🔗 Incognitus: preparar a planilha</b>.</p>';
+    }
     h += '<h3>Abas sincronizadas</h3><ul class="sinc-lista">' + L.abas.map((a) => {
       const r = est.relatorio[a];
       return '<li><b>' + esc(a) + '</b>: ' + esc(r ? r.msg : 'ainda não lida') + (r && r.semId && r.ident ? ' <button type="button" class="ghost mini" data-sinc="criar-id" data-aba="' + esc(a) + '">Criar a coluna ID_ATO</button>' : '') + '</li>';
@@ -532,7 +610,7 @@ function desenharJanela() {
     }
     h += '<label class="sinc-chk"><input type="checkbox" data-sinc-ajuste="novasSozinho"' + (est.ajustes.novasSozinho ? ' checked' : '') + '> Pôr na planilha, sozinho, os casos novos (uma linha em cima, A MINUTAR)</label>';
     h += '<label class="sinc-chk"><input type="checkbox" data-sinc-ajuste="renovarSozinho"' + (est.ajustes.renovarSozinho ? ' checked' : '') + '> Reconectar ao Google sozinho, no primeiro clique na página (a janela do Google abre e fecha)</label>';
-    h += '<div class="linha"><button type="button" data-sinc="agora">Sincronizar agora</button><button type="button" class="ghost" data-sinc="desligar">Desligar</button></div>';
+    h += '<div class="linha"><button type="button" data-sinc="agora">Sincronizar agora</button><button type="button" class="ghost" data-sinc="trocar">Trocar de planilha</button><button type="button" class="ghost" data-sinc="desligar">Desligar</button></div>';
   }
   h += '<p class="sinc-msg' + (est.avisoErro ? ' erro' : '') + '" aria-live="polite">' + esc(est.aviso || '') + '</p>';
   c.innerHTML = h;
@@ -545,7 +623,7 @@ function msgJanela(t, erroSim) { est.aviso = t || ''; est.avisoErro = !!erroSim;
 async function abasDaPlanilha(arquivo) {
   const meta = await api(SHEETS + arquivo + '?fields=properties.title,sheets.properties(sheetId,title,hidden)');
   const titulos = (meta.sheets || []).map((x) => x.properties).filter((p) => !p.hidden && p.title !== DIARIO).map((p) => p.title);
-  const cab = titulos.length ? await api(SHEETS + arquivo + '/values:batchGet?' + titulos.map((t) => 'ranges=' + enc(aspas(t) + '!1:1')).join('&')) : { valueRanges: [] };
+  const cab = titulos.length ? await batchGet(arquivo, titulos.map((t) => aspas(t) + '!1:1')) : { valueRanges: [] };
   return { nome: (meta.properties || {}).title || '', abas: titulos.map((t, k) => {
     const rel = N.validarContrato((((cab.valueRanges[k] || {}).values || [[]])[0]) || [], N.tipoDaAba(t));
     return { titulo: t, rel, serve: N.abaServe(rel), padrao: ABAS_PADRAO.includes(t) };
@@ -558,6 +636,7 @@ async function abrirEscolha(arquivo, marcadas) {
   if (!r.abas.some((a) => a.serve)) throw erro('erro', 'Nenhuma aba desta planilha tem a estrutura do Incognitus (colunas PJE/SIMP, STATUS e ID_ATO).');
   const temPadrao = r.abas.some((a) => a.serve && a.padrao);
   for (const a of r.abas) a.marcada = a.serve && (marcadas ? marcadas.includes(a.titulo) : (temPadrao ? a.padrao : true));
+  est.trocando = false;
   est.escolha = { arquivo, nome: r.nome, abas: r.abas };
 }
 /** Liga a Mesa às abas escolhidas de uma planilha. Sem `alvo.abas`, abre a escolha das abas e não liga nada ainda. */
@@ -571,11 +650,25 @@ async function ligarA(alvo) {
     const meta = await api(SHEETS + lig.arquivo + '?fields=properties.title,sheets.properties(sheetId,title)');
     lig.nome = meta.properties.title;
   } catch (e) { est.lig = antes; throw e; }
-  if (!antes || antes.arquivo !== lig.arquivo) { soltarDaPlanilha(lig.arquivo); est.espelho = {}; est.conflitos = []; est.ordem = {}; }
-  else soltarAbas(lig.arquivo, antes.abas.filter((a) => !lig.abas.includes(a)));
-  est.relatorio = {}; est.versao = null; est.escolha = null;
-  salvar();
+  est.geracao++;
+  if (!antes || antes.arquivo !== lig.arquivo) {
+    soltarDaPlanilha(lig.arquivo);
+    est.espelho = {}; est.conflitos = []; est.ordem = {}; est.lidoEm = 0; est.ultima = 0; est.gids = {}; est.semLinha = []; est.temDiario = null;
+  } else {
+    soltarAbas(lig.arquivo, antes.abas.filter((a) => !lig.abas.includes(a)));
+  }
+  est.relatorio = {}; est.versao = null; est.escolha = null; est.trocando = false;
+  if (M().gravarAgora) M().gravarAgora(); else M().gravar();
+  salvar(true);
+  avisarOutrasAbas('lig-mudou');
   await ciclo(true);
+}
+/** Tenta ligar logo após o seletor do Google (a permissão drive.file leva alguns segundos para propagar à API do Sheets). */
+async function ligarComEspera(alvo) {
+  for (let k = 0; ; k++) {
+    try { await ligarA(alvo); return; }
+    catch (e2) { if (e2.tipo !== 'sem-acesso' || k >= 4) throw e2; await est._espera(2500); }
+  }
 }
 
 /** As abas que a pessoa desmarcou: o caso só de lá sai da mesa; o que tem autos aqui fica, sem a ligação. */
@@ -614,15 +707,17 @@ async function acao(qual, el) {
         msgJanela('Confirme a planilha no seletor do Google (é ele que dá ao Incognitus o acesso a ela).');
         const alvo = await escolherNoDrive(id);
         if (!alvo) return msgJanela('Nada foi ligado: o seletor foi fechado sem escolher a planilha.');
-        // o acesso dado no seletor leva alguns segundos para valer na API
-        for (let k = 0; ; k++) {
-          try { await ligarA(alvo); break; }
-          catch (e2) { if (e2.tipo !== 'sem-acesso' || k >= 4) throw e2; await new Promise((r) => setTimeout(r, 2500)); }
-        }
+        await ligarComEspera(alvo);
       }
-    } else if (qual === 'drive') {
-      const alvo = await escolherNoDrive(est.lig && est.lig.arquivo);
-      if (alvo) await ligarA(Object.assign(alvo, est.lig && est.lig.arquivo === alvo.arquivo ? { abas: est.lig.abas } : {}));
+    } else if (qual === 'drive' || qual === 'trocar-drive') {
+      const filtrarAtual = qual === 'drive' && est.lig && est.situacao === 'sem-acesso';
+      const alvo = await escolherNoDrive(filtrarAtual ? est.lig.arquivo : null);
+      if (alvo) await ligarComEspera(Object.assign(alvo, est.lig && est.lig.arquivo === alvo.arquivo ? { abas: est.lig.abas } : {}));
+    } else if (qual === 'trocar' || qual === 'trocar-abrir') {
+      est.trocando = true; est.escolha = null;
+      if (qual === 'trocar-abrir' && (!dlg || !dlg.open)) abrirJanela();
+    } else if (qual === 'cancelar-troca') {
+      est.trocando = false;
     } else if (qual === 'criar') {
       if (!G.valido()) await G.entrar();
       await ligarA(await criarPlanilha());
@@ -646,9 +741,11 @@ async function acao(qual, el) {
       await ciclo(true);
     } else if (qual === 'desligar') {
       if (!confirm('Desligar a planilha? Ela fica como está; deste navegador saem o espelho e os casos que só existem na planilha.')) return;
+      est.geracao++;
       soltarDaPlanilha(null);
-      Object.assign(est, { lig: null, espelho: {}, conflitos: [], relatorio: {}, semLinha: [], gids: {}, ordem: {}, ultima: 0, escolha: null });
-      M().gravar(); salvar(); situ('desligado'); M().desenhar();
+      Object.assign(est, { lig: null, espelho: {}, conflitos: [], relatorio: {}, semLinha: [], gids: {}, ordem: {}, ultima: 0, lidoEm: 0, temDiario: null, escolha: null, trocando: false });
+      if (M().gravarAgora) M().gravarAgora(); else M().gravar();
+      salvar(true); avisarOutrasAbas('lig-mudou'); situ('desligado'); M().desenhar();
     } else if (qual === 'criar-id') {
       if (!G.valido()) await G.entrar();
       const n = await criarColunaId(el.dataset.aba);
@@ -673,7 +770,7 @@ function abrirJanela() {
     dlg = document.createElement('dialog');
     dlg.className = 'web-caixa sinc-dlg';
     dlg.innerHTML = '<div class="linha"><h2>Planilha</h2><span class="cresce"></span><button type="button" class="ghost mini" data-sinc-fechar="1" aria-label="Fechar">✕</button></div><div class="sinc-corpo"></div>';
-    dlg.addEventListener('close', () => { if (est.escolha) { est.escolha = null; } });
+    dlg.addEventListener('close', () => { if (est.escolha) est.escolha = null; if (est.trocando) est.trocando = false; });
     dlg.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-sinc-fechar]')) return dlg.close();
       const b = ev.target.closest('[data-sinc]');
@@ -703,7 +800,7 @@ async function iniciar() {
   if (topo) {
     selo = document.createElement('button');
     selo.type = 'button'; selo.className = 'ghost pequeno sinc-selo'; selo.id = 'bt_planilha';
-    selo.onclick = () => { if (est.situacao === 'pausado') acao('reconectar'); else abrirJanela(); };
+    selo.onclick = () => abrirJanela();
     topo.insertBefore(selo, topo.firstChild);
   }
   const cabeca = document.querySelector('#fila_secao .linha.topo');
@@ -729,6 +826,29 @@ async function iniciar() {
   const mexeu = () => { const t = Date.now(); if (t - ultimo > 5000) { ultimo = t; const parado = t - est.mexeuEm > 300000; est.mexeuEm = t; if (parado && est.lig) agendar(500); } };
   ['mousemove', 'keydown', 'click'].forEach((e) => document.addEventListener(e, mexeu, { passive: true }));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && est.lig) agendar(500); });
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      canal = new BroadcastChannel('incognitus-sinc');
+      canal.onmessage = async (ev) => {
+        if (!ev.data || ev.data.tipo !== 'lig-mudou') return;
+        clearTimeout(est.guardar); clearTimeout(est.timer);
+        est.geracao++;
+        await carregar();
+        soltarDaPlanilha(est.lig ? est.lig.arquivo : null);
+        if (est.lig) {
+          for (const r of Object.values(M().casos())) {
+            if (r && r.planilha && r.planilha.arquivo === est.lig.arquivo && !est.lig.abas.includes(r.planilha.aba)) {
+              if (!temAutos(r)) M().remover(r.id); else delete r.planilha;
+            }
+          }
+        }
+        Object.assign(est, { lidoEm: 0, versao: null, relatorio: {}, gids: {}, escolha: null, trocando: false, temDiario: null });
+        if (!est.lig) { situ('desligado'); try { M().desenhar(); } catch (e) { /* nada */ } }
+        else if (G.valido()) ciclo(true);
+        else situ('pausado', 'A planilha foi alterada em outra aba: clique em Reconectar.');
+      };
+    } catch (e) { canal = null; }
+  }
 }
 
 window.SkiaSinc = {
@@ -736,6 +856,7 @@ window.SkiaSinc = {
   /** a mesa mudou um campo (que não veio da planilha): sincroniza logo */
   mudou() { if (!est.lig) return; est.local = true; if (G.valido()) agendar(1500); },
   ligada: () => !!est.lig,
+  arquivo: () => (est.lig ? est.lig.arquivo : ''),
   aba: (rec) => (rec && rec.planilha && rec.planilha.aba) || '',
   /** as abas ligadas e o link de cada uma (12/12/2026, as guias da Mesa: "abrir na planilha") */
   abas: () => (est.lig ? est.lig.abas.slice() : []),
@@ -755,6 +876,6 @@ window.SkiaSinc = {
   temAcesso,
   abrirEscolha: () => acao('escolher'),
   situacao: () => est.situacao,
-  _est: est, _ciclo: ciclo, _porNaPlanilha: porNaPlanilha, _ligarA: ligarA, _acao: acao, _abasDaPlanilha: abasDaPlanilha,   // para os testes (testes/sinc/transporte.test.cjs)
+  _est: est, _ciclo: ciclo, _ritmo: ritmo, _porNaPlanilha: porNaPlanilha, _ligarA: ligarA, _ligarComEspera: ligarComEspera, _acao: acao, _abasDaPlanilha: abasDaPlanilha,   // para os testes (testes/sinc/transporte.test.cjs)
 };
 })();

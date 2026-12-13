@@ -1,6 +1,7 @@
 // Monta a versão web do Incognitus: o módulo (../modulo) + a camada do navegador (tauri-web.js) + as bibliotecas.
 //   node web/montar.mjs [pasta de saída]      (padrão: web/dist)
 // A saída é estática; no portal, fica em consciencia/incognitus/webapp/, atrás do login (functions/incognitus/webapp).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +76,14 @@ for (const [de, para] of paginaWeb) {
   h = h.replace(de, para);
 }
 h = h.replace('<title>Incognitus</title>', '<title>Incognitus web</title>\n<meta name="robots" content="noindex, nofollow">');
+// evita cache velho dos scripts e folhas do app após nova publicação
+const versaoArq = (rel) => {
+  const full = path.join(saida, rel);
+  if (!fs.existsSync(full)) return '';
+  return '?v=' + crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex').slice(0, 8);
+};
+h = h.replace(/(<(?:script|link)\b[^>]*?\b(?:src|href)=")([^":?#]+\.(?:js|css))(")/g, (m, pre, rel, suf) =>
+  rel.startsWith('vendor/') ? m : pre + rel + versaoArq(rel) + suf);
 fs.writeFileSync(pag, h);
 
 let n = 0, bytes = 0, maior = ['', 0];

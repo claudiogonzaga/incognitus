@@ -819,6 +819,7 @@ window.IncognitusGoogle = {
   entrar: googleEntrar,
   valido: acessoVale,
   token: () => (acessoVale() ? google.acesso : null),
+  invalidar: () => { google.acesso = null; google.vale = 0; },
   cliente: clienteGoogle,
   info: async () => { await clienteGoogle(); return { cliente: google.cliente, sessao: google.sessao, chavePicker: google.chavePicker, email: google.email }; },
   ler: contaLer,

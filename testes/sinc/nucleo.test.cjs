@@ -32,6 +32,12 @@ t('datas', () => {
   assert.equal(N.dataIso('2026-01-26T10:00'), '2026-01-26');
   assert.equal(N.dataIso('SEM PRAZO'), 'SEM PRAZO');
   assert.deepEqual(N.paraCelula({ tipo: 'data' }, '2026-12-09'), { valor: { numberValue: 46365 }, texto: '09/12/2026' });
+  // número de série fora do intervalo de datas (ex.: E565 = 6706198): não vira ano de 5 dígitos nem NaN
+  assert.equal(N.serialParaIso(6706198), '');
+  assert.equal(N.serialParaIso(1e9), '');
+  assert.equal(N.serialParaIso(0), '');
+  assert.equal(N.dataIso(6706198), '6706198');
+  assert.equal(N.dataIso('#VALUE!'), '#VALUE!');
 });
 t('texto com = vira texto', () => assert.equal(N.paraCelula({ tipo: 'texto' }, '=IMPORTRANGE()').valor.stringValue, "'=IMPORTRANGE()"));
 

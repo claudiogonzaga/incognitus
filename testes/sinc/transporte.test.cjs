@@ -27,9 +27,15 @@ const valorDe = (uv) => (!uv ? '' : 'numberValue' in uv ? uv.numberValue : 'stri
 function setCel(aba, r, c, v) { const g = P.abas[aba].grid; while (g.length <= r) g.push([]); g[r][c] = v; }
 const abaPorId = (sid) => Object.keys(P.abas).find((k) => P.abas[k].sheetId === sid);
 const chamadas = [];
+let falhaProx = [];
 async function fetchFalso(url, op) {
   op = op || {};
   chamadas.push((op.method || 'GET') + ' ' + url.replace(/\?.*/, ''));
+  if (falhaProx.length) {
+    const f = falhaProx.shift();
+    if (f instanceof Error) throw f;
+    return { ok: false, status: f.status, json: async () => ({ error: { code: f.status, message: f.message || '' } }) };
+  }
   const resp = (j) => ({ ok: true, status: 200, json: async () => j });
   const u = new URL(url);
   if (u.host === 'www.googleapis.com') return resp({ version: String(P.versao) });
@@ -85,7 +91,7 @@ const sb = {
   fetch: fetchFalso, location: { origin: 'https://exemplo.test' },
   document: { hidden: true, querySelector: () => null, addEventListener() {}, createElement: () => ({}), body: { appendChild() {} } },
   SkiaMesa: mesa,
-  IncognitusGoogle: { valido: () => true, token: () => 'tk', entrar: async () => ({}), info: async () => ({ sessao: 'teste@exemplo.test' }),
+  IncognitusGoogle: { valido: () => true, token: () => 'tk', invalidar() {}, entrar: async () => ({}), info: async () => ({ sessao: 'teste@exemplo.test' }),
     ler: async (k) => guarda[k] || null, gravar: async (k, v) => { guarda[k] = v; } },
 };
 sb.window = sb;
@@ -330,6 +336,132 @@ async function t(nome, fn) { try { await fn(); ok++; } catch (e) { console.error
     await lendo;
     assert.equal(est.situacao, 'em dia', est.msg); assert.ok(S.temAcesso(), 'leitura boa: reabre');
     est.lig = null; assert.ok(!S.temAcesso());   // sem planilha ligada, quem decide é a mesa (mesaFechada só fecha com planilha ligada)
+  });
+
+  // 13/12/2026 — resiliência a 503/5xx, 401 invalidando token, lotes no batchGet, espera do Picker, troca limpa e poda de inativos
+  await t('503 passageiro tenta de novo sozinho sem derrubar a Mesa; 503 persistente vira rede (retenta sozinho) e preserva est.local', async () => {
+    est._espera = async () => {};
+    est.lig = { arquivo: 'planilha-de-mentira', nome: 'Graphé de mentira', abas: ['JUDICIAL', 'OFICIOS'], escolhida: true };
+    P.abas.JUDICIAL.grid.splice(1, P.abas.JUDICIAL.grid.length - 1,
+      ['5000001-11.2026.8.11.0027', 'A MINUTAR', 'Cinco Fictício', '', '', '', '', '', '', 'res-1']);
+    P.versao++;
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'em dia'); assert.ok(S.temAcesso());
+    // dois 503 no GET de metadados do Sheets (sonda=ok, meta=503, meta=503, meta=ok) → absorvido sem erro
+    falhaProx = [{ status: 200 }, { status: 503, message: 'The service is currently unavailable.' }, { status: 503, message: 'unavailable' }];
+    falhaProx.shift(); // sonda passa direto (vamos pôr só nos metadados via sonda=ok: forçamos falha na 2ª e 3ª chamadas)
+    const fetchOrig = sb.fetch;
+    let n503 = 0;
+    sb.fetch = async (url, op) => {
+      if (/\/spreadsheets\/[^/?]+\?fields=/.test(url) && n503 < 2) { n503++; return { ok: false, status: 503, json: async () => ({ error: { message: 'unavailable' } }) }; }
+      return fetchOrig(url, op);
+    };
+    await S._ciclo(true);
+    sb.fetch = fetchOrig;
+    assert.equal(n503, 2, 'tentou de novo automaticamente após 2× 503');
+    assert.equal(est.situacao, 'em dia'); assert.ok(S.temAcesso(), 'Mesa continuou aberta');
+    // 3× 503 seguidos com edição local pendente → vira "rede" (ritmo = 30s, não null!) e preserva est.local
+    const r1 = recDoId('res-1');
+    mesa.porCampo(r1, 'status', 'PARA PROMOTOR CORRIGIR');
+    est.local = true;
+    sb.document.hidden = false;
+    sb.fetch = async (url, op) => /\/spreadsheets\//.test(url)
+      ? { ok: false, status: 503, json: async () => ({ error: { message: 'The service is currently unavailable.' } }) }
+      : fetchOrig(url, op);
+    await S._ciclo(true);
+    sb.fetch = fetchOrig;
+    assert.equal(est.situacao, 'rede', '503 persistente é erro transitório de rede, não erro permanente');
+    assert.equal(S._ritmo(), 30000, 'ritmo agenda nova tentativa automática em 30 s');
+    assert.equal(est.local, true, 'edição local preservada para a próxima tentativa');
+    sb.document.hidden = true;
+    // quando o Google volta, a edição local sobe normalmente
+    await S._ciclo(false);
+    assert.equal(est.situacao, 'em dia');
+    assert.equal(cel('JUDICIAL', 'res-1', 'STATUS'), 'PARA PROMOTOR CORRIGIR');
+  });
+
+  await t('401 invalida o token no navegador para que Reconectar e clique automático funcionem', async () => {
+    const G = sb.IncognitusGoogle, validoOrig = G.valido, tokenOrig = G.token, invOrig = G.invalidar;
+    let vivo = true, invChamado = 0;
+    G.valido = () => vivo; G.token = () => (vivo ? 'tk-morto' : null);
+    G.invalidar = () => { vivo = false; invChamado++; };
+    falhaProx = [{ status: 401, message: 'Invalid Credentials' }];
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'pausado');
+    assert.equal(invChamado, 1, 'chamou G.invalidar() no 401');
+    assert.equal(G.valido(), false, 'G.valido() virou false');
+    G.valido = validoOrig; G.token = tokenOrig; G.invalidar = invOrig;
+  });
+
+  await t('batchGet divide muitos intervalos em lotes curtos (URL <= 1500) e mantém todas as colunas', async () => {
+    const fetchOrig = sb.fetch;
+    const urlsBatch = [];
+    sb.fetch = async (url, op) => {
+      if (/values:batchGet/.test(url)) urlsBatch.push(url);
+      return fetchOrig(url, op);
+    };
+    P.abas.EXTRA.grid = [CAB.slice(), ['000501-005/2026', 'A MINUTAR', 'Extra Fictício', '', '', '', '', '', '', 'ext-batch-1']];
+    P.abas.EXTRA.grid[0][0] = 'SIMP';
+    est.lig = { arquivo: 'planilha-de-mentira', nome: 'Graphé de mentira', abas: ['JUDICIAL', 'EXTRA', 'OFICIOS', 'ATAS_E_ATENDIMENTOS'], escolhida: true };
+    P.versao++;
+    await S._ciclo(true);
+    sb.fetch = fetchOrig;
+    assert.equal(est.situacao, 'em dia', est.msg);
+    const lotesCol = urlsBatch.filter((u) => u.includes('majorDimension=COLUMNS'));
+    assert.ok(lotesCol.length >= 2, 'dividiu em múltiplos lotes (' + lotesCol.length + ')');
+    assert.ok(lotesCol.every((u) => u.length <= 1550), 'cada URL ficou curta');
+    assert.ok(recDoId('ext-batch-1'), 'linha da EXTRA lida corretamente');
+  });
+
+  await t('seletor do Google: ligarComEspera aguarda propagação do drive.file (404 → ok) e troca limpa sobras', async () => {
+    est._espera = async () => {};
+    // cria sobra de outra planilha na mesa
+    const orfao = mesa.criar({ pje: '9999999-99.2026.8.11.0027', status: 'A MINUTAR' }, { arquivo: 'planilha-velha', aba: 'JUDICIAL', idAto: 'velho-1' });
+    let negados = 0;
+    const fetchOrig = sb.fetch;
+    sb.fetch = async (url, op) => {
+      if (url.includes('planilha-nova') && negados < 2) { negados++; return { ok: false, status: 404, json: async () => ({ error: { message: 'Requested entity was not found.' } }) }; }
+      return fetchOrig(url, op);
+    };
+    await S._ligarComEspera({ arquivo: 'planilha-nova', nome: 'Nova', abas: ['JUDICIAL'] });
+    sb.fetch = fetchOrig;
+    assert.equal(negados, 2, 'repetiu após 2× 404 do Picker');
+    assert.equal(est.lig.arquivo, 'planilha-nova');
+    assert.equal(est.situacao, 'em dia');
+    assert.ok(!casos[orfao.id], 'caso órfão de outra planilha foi removido');
+    assert.equal(S.arquivo(), 'planilha-nova');
+  });
+
+  await t('atenção (aba faltando) não é sobrescrita para em dia quando a versão não muda', async () => {
+    est.lig = { arquivo: 'planilha-nova', nome: 'Nova', abas: ['JUDICIAL', 'ABA_QUE_SUMIU'], escolhida: true };
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'atencao');
+    await S._ciclo(false);   // versão igual
+    assert.equal(est.situacao, 'atencao', 'continuou em atenção');
+    est.lig.abas = ['JUDICIAL'];
+    await S._ciclo(true);
+    assert.equal(est.situacao, 'em dia');
+  });
+
+  await t('linha só da planilha que vira LANÇADO SIMP sai da mesa e do espelho; edição local de LANÇADO SIMP sobe antes de sair', async () => {
+    P.abas.JUDICIAL.grid.splice(1, P.abas.JUDICIAL.grid.length - 1,
+      ['6000001-11.2026.8.11.0027', 'PARA PROMOTOR CORRIGIR', 'Seis Fictício', '', '', '', '', '', '', 'poda-1'],
+      ['6000002-22.2026.8.11.0027', 'PARA PROMOTOR CORRIGIR', 'Sete Fictício', '', '', '', '', '', '', 'poda-2']);
+    P.versao++;
+    await S._ciclo(true);
+    const p1 = recDoId('poda-1'), p2 = recDoId('poda-2');
+    assert.ok(p1 && p2);
+    // p1 vira LANÇADO SIMP na planilha → sai da mesa e do espelho
+    P.abas.JUDICIAL.grid[linhaDoId('JUDICIAL', 'poda-1')][C('STATUS')] = 'LANÇADO SIMP';
+    // p2 vira LANÇADO SIMP na mesa → sobe para a planilha primeiro, depois sai na próxima leitura
+    mesa.porCampo(p2, 'status', 'LANÇADO SIMP');
+    P.versao++;
+    await S._ciclo(true);
+    assert.ok(!recDoId('poda-1'), 'p1 (só planilha, virou LANÇADO SIMP lá) saiu da mesa');
+    assert.ok(!est.espelho['JUDICIAL|poda-1'], 'p1 saiu do espelho');
+    assert.equal(cel('JUDICIAL', 'poda-2', 'STATUS'), 'LANÇADO SIMP', 'p2 subiu para a planilha');
+    await S._ciclo(true);
+    assert.ok(!recDoId('poda-2'), 'p2 saiu da mesa depois de gravado na planilha');
   });
 
   console.log('transporte: ' + ok + ' testes passaram' + (process.exitCode ? ' (com falhas)' : '') + ' · ' + chamadas.length + ' chamadas à API de mentira');

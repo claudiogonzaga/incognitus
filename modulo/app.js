@@ -349,10 +349,12 @@ const mesa = { dispositivo: '', casos: {}, porMapa: {}, relogio: null };
 const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
 const quemSou = () => String(estado.ajustes.meuNome || '').trim() || 'este computador';
 const campo = (rec, k) => (rec && rec.campos[k] ? rec.campos[k].v : '');
-function gravarMesa() {
+function gravarMesa(imediato) {
   if (estado.e2e) return;
   clearTimeout(mesa.relogio);
-  mesa.relogio = setTimeout(() => invoke('mesa_gravar', { texto: JSON.stringify({ versao: 1, dispositivo: mesa.dispositivo, casos: mesa.casos }) }).catch(() => {}), 400);
+  const enviar = () => invoke('mesa_gravar', { texto: JSON.stringify({ versao: 1, dispositivo: mesa.dispositivo, casos: mesa.casos }) }).catch(() => {});
+  if (imediato) { mesa.relogio = null; return enviar(); }
+  mesa.relogio = setTimeout(enviar, 400);
 }
 /** Muda um campo do caso (valor, hora e quem). true se mudou. */
 function porCampo(rec, k, v, quem) {
@@ -566,6 +568,7 @@ window.SkiaMesa = {
   casos: () => mesa.casos, campo, porCampo, quemSou, STATUS: STATUS_GRAPHE,
   guia: (rec) => guiaDoRec(rec),
   gravar: () => gravarMesa(),
+  gravarAgora: () => gravarMesa(true),
   desenhar: () => desenhar(),
   /** um caso que só existe na planilha: entra na mesa sem autos */
   criar(campos, planilha) {
@@ -581,19 +584,21 @@ window.SkiaMesa = {
 };
 /** Os casos que só existem na planilha (sem autos neste computador), ativos. */
 function casosSoNaPlanilha(guia) {
+  const S = window.SkiaSinc, arq = S && S.arquivo ? S.arquivo() : '', abas = S && S.abas ? S.abas() : null;
   return Object.values(mesa.casos).filter((c) => c && c.planilha && c.campos && !(c.local && c.local.mapa && mesa.porMapa[c.local.mapa]) &&
+    (!arq || c.planilha.arquivo === arq) && (!abas || !abas.length || abas.includes(c.planilha.aba)) &&
     !recInativo(c) && !c.planilha.perdida && (!guia || guiaDoRec(c) === guia));
 }
 /** O caso já não é trabalho: STATUS final; o ofício, também quando já foi enviado (como no Graphé). */
 function recInativo(rec) {
-  const s = String(campo(rec, 'status') || '');
+  const s = String(campo(rec, 'status') || '').trim();
   if (STATUS_INATIVOS.includes(s)) return true;
   return guiaDoRec(rec) === 'OFICIOS' && /\bENVIADO\b/i.test(s) && !/ENVIADO ASSESSORIA/i.test(s);
 }
-const dataBrCurta = (iso) => { const p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] : ''; };
+const dataBrCurta = (iso) => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] : ''; };
 /** A cor do prazo, como na planilha: vencido ou até amanhã, vermelho; 2–3 dias, laranja; 4–7, amarelo. */
 function classePrazo(iso) {
-  if (!iso) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return '';
   const d = Math.round((new Date(iso + 'T12:00:00') - new Date(hojeLocal() + 'T12:00:00')) / 86400000);
   return d <= 1 ? 'pz-ja' : d <= 3 ? 'pz-perto' : d <= 7 ? 'pz-semana' : '';
 }

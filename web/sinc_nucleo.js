@@ -129,10 +129,13 @@ function validarContrato(cabecalhos, tipo) {
 
 // ── os valores ───────────────────────────────────────────────────────────────────────────────────────────────────
 const pad = (n) => String(n).padStart(2, '0');
-/** Número de série de data do Sheets (dias desde 30/12/1899) → 'aaaa-mm-dd'. */
+/** Número de série de data do Sheets (dias desde 30/12/1899) → 'aaaa-mm-dd' ('' se fora do intervalo 1900–9999). */
 function serialParaIso(n) {
-  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(Number(n) * 86400000));
-  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  const num = Number(n);
+  if (!Number.isFinite(num) || num < 1 || num > 2958465) return '';
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(num * 86400000));
+  if (Number.isNaN(d.getTime())) return '';
+  return String(d.getUTCFullYear()).padStart(4, '0') + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
 }
 /** 'aaaa-mm-dd' → número de série do Sheets. */
 function isoParaSerial(iso) {
@@ -143,7 +146,7 @@ function isoParaSerial(iso) {
 /** Uma data em qualquer das formas da planilha (série, 'd/m/aaaa', 'aaaa-mm-dd', com hora) → 'aaaa-mm-dd' ou ''. */
 function dataIso(v) {
   if (v == null || v === '') return '';
-  if (typeof v === 'number') return serialParaIso(v);
+  if (typeof v === 'number') return serialParaIso(v) || String(v);
   const s = String(v).trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return m[1] + '-' + m[2] + '-' + m[3];

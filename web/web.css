@@ -111,6 +111,7 @@ main#aba_diadorim { max-width:1300px; grid-template-columns:minmax(0, 1fr); padd
 .sinc-chk { display: flex; gap: 6px; align-items: center; margin: 12px 0 4px; font-size: 12.5px; }
 .sinc-msg { min-height: 1.4em; font-size: 12.5px; }
 .sinc-msg.erro { color: #8a2b22; }
+.sinc-aviso-diario { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: #fff7e0; border: 1px solid #e6cf8a; color: #5c4400; font-size: 12px; line-height: 1.45; }
 .sinc-abas { list-style: none; padding-left: 2px; max-height: 300px; }
 .sinc-abas li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 5px 0; }
 .sinc-abas label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
