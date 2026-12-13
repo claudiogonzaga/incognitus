@@ -624,6 +624,16 @@ function celulaRetorno(mapa, rec) {
 
 /** A célula do REQUERIDO (13/12/2026, pedido do usuário: "acrescente ... o nome do requerido, que ajuda bastante"). */
 const celulaRequerido = (rec) => '<span class="corta c-req" title="' + esc(campo(rec, 'requerido')) + '">' + (esc(campo(rec, 'requerido')) || TRACO) + '</span>';
+/** As opções do menu suspenso de STATUS (a lista canônica do Graphé; status fora da lista fica em cima, preservado). */
+function opcoesStatus(s) {
+  return (STATUS_GRAPHE.includes(s) ? [] : [s]).concat(STATUS_GRAPHE)
+    .map((o) => '<option value="' + esc(o) + '"' + (o === s ? ' selected' : '') + '>' + esc(o) + '</option>').join('');
+}
+/** 13/12/2026 (pedido do usuário: alteração de status por dropdown, como no Graphé): menu suspenso colorido na linha da Mesa. */
+function seletorStatus(chave, s) {
+  return '<select class="st st-sel ' + corStatus(s) + '" data-status-caso="' + esc(chave) + '" title="' + esc(s) + '" aria-label="Status">' + opcoesStatus(s) + '</select>';
+}
+let filaRedesenho = false;
 const CORES_CASO = ['#8a5a2b', '#3f6b5a', '#6b4a7a', '#2f5d7c', '#8a3b3b', '#5b6b2f'];
 function corCaso(chave) { let h = 0; for (const ch of String(chave)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CORES_CASO[h % CORES_CASO.length]; }
 const CAB_OFICIOS = '<div class="ml cab"><span></span><span>Ofício</span><span>Status</span><span>Autor</span><span>Destinatário</span><span>SIMP</span><span>Assunto</span><span>Minuta</span><span></span></div>';
@@ -702,8 +712,9 @@ function desenhar() {
     const prazo = campo(rec, 'prazo');
     const fora = !!(rec.planilha && rec.planilha.perdida);   // a linha deste caso saiu da aba (apagada ou arquivada): o status é o da última leitura
     return '<div class="ml item' + (STATUS_INATIVOS.includes(s) || fora ? ' inativo' : '') + (estado.sel === i.id ? ' sel' : '') + (varios ? ' do-caso' : '') + '"' + attrs + '>' + caixa + pje + celulaRequerido(rec) +
-      '<span><span class="st ' + corStatus(s) + '">' + esc(s) + (passageiro ? ' <small>· ' + esc(passageiro) + '</small>' : '') + '</span>' +
-        (fora ? ' <small class="fora" title="A linha deste caso não está mais na aba da planilha (foi apagada ou arquivada). O status é o da última leitura.">fora da planilha</small>' : '') + '</span>' +
+      '<span class="c-st">' + seletorStatus(mapa, s) +
+        (passageiro ? '<small class="st-pass">· ' + esc(passageiro) + '</small>' : '') +
+        (fora ? '<small class="fora" title="A linha deste caso não está mais na aba da planilha (foi apagada ou arquivada). O status é o da última leitura.">fora da planilha</small>' : '') + '</span>' +
       '<span class="corta" title="' + esc(campo(rec, 'autor')) + '">' + (esc(campo(rec, 'autor')) || TRACO) + '</span>' +
       '<span class="' + classePrazo(prazo) + '">' + (dataBrCurta(prazo) || TRACO) + '</span>' +
       '<span>' + celulaMinuta(mapa, rec) + '</span><span class="corta">' + celulaTemplate(rec) + '</span>' +
@@ -725,7 +736,14 @@ function desenhar() {
   }
   for (const rec of soPl) blocos.push({ o: ordemDoRec(rec), k: blocos.length, h: linhaSoPl(rec) });
   blocos.sort((a, b) => a.o - b.o || a.k - b.k);
-  f.innerHTML = (blocos.length ? cab : '') + blocos.map((b) => b.h).join('');
+  // se a pessoa está com o menu suspenso de status aberto na Mesa, adia a reescrita da tabela para não fechar a lista
+  const selAberto = !fechada && document.activeElement && f.contains(document.activeElement) && document.activeElement.matches('[data-status-caso]');
+  if (selAberto) {
+    filaRedesenho = true;
+  } else {
+    filaRedesenho = false;
+    f.innerHTML = (blocos.length ? cab : '') + blocos.map((b) => b.h).join('');
+  }
   $('vazio').hidden = daGuia.length > 0 || soPl.length > 0;
   $('vazio').innerHTML = textoVazio(guia);
   const vivos = daGuia.filter((i) => !i.lapide), lapides = daGuia.length - vivos.length;
@@ -751,7 +769,7 @@ function linhaDaPlanilha(rec) {
   const chave = 'rec:' + rec.id, s = campo(rec, 'status') || 'A MINUTAR', prazo = campo(rec, 'prazo'), t = campo(rec, 'template');
   return '<div class="ml item so-planilha' + (estado.selMapa === chave ? ' sel' : '') + '" data-rec-caso="' + esc(chave) + '"><span></span>' +
     '<span class="c-pje" title="Só na planilha (' + esc(rec.planilha.aba) + '): sem autos neste computador"><span class="num">' + esc(campo(rec, 'pje') || '—') + '</span></span>' + celulaRequerido(rec) +
-    '<span><span class="st ' + corStatus(s) + '">' + esc(s) + '</span></span>' +
+    '<span class="c-st">' + seletorStatus(chave, s) + '</span>' +
     '<span class="corta" title="' + esc(campo(rec, 'autor')) + '">' + (esc(campo(rec, 'autor')) || TRACO) + '</span>' +
     '<span class="' + classePrazo(prazo) + '">' + (dataBrCurta(prazo) || TRACO) + '</span>' +
     '<span>' + linkFora(campo(rec, 'linkMinuta'), 'abrir', 'Abrir a minuta (Google Docs)') + '</span>' +
@@ -946,8 +964,7 @@ function desenharPainel() {
         '<label class="cp"><span>Prazo</span><input type="date" data-campo="prazo" value="' + esc(prazo) + '"></label></div>' +
       txt('urgencia', 'Urgência', 'ex.: RÉU PRESO') +
       // o status pelo TEXTO (09/12/2026): o que veio da planilha e não está na lista ("… | PCA") aparece como está e não é reescrito
-      '<label class="cp"><span>Status</span><select data-campo="status">' + (STATUS_GRAPHE.includes(s) ? [] : [s]).concat(STATUS_GRAPHE)
-        .map((o) => '<option value="' + esc(o) + '"' + (o === s ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
+      '<label class="cp"><span>Status</span><select class="st st-sel ' + corStatus(s) + '" data-campo="status">' + opcoesStatus(s) + '</select></label>' +
       (!i ? '<div class="acoes">' + (campo(rec, 'linkMinuta') ? '<a class="ac min" href="' + esc(campo(rec, 'linkMinuta')) + '" target="_blank" rel="noopener">📝 Minuta</a>' : '') +
           (campo(rec, 'linkPdf') ? '<a class="ac pdf" href="' + esc(campo(rec, 'linkPdf')) + '" target="_blank" rel="noopener">📄 Autos no Drive</a>' : '') +
           '<button type="button" class="ac pas" data-mais-autos="1">＋ Anonimizar os autos aqui</button></div>'
@@ -1008,6 +1025,7 @@ function autosParaOCaso(el) {
 function mudarNoPainel(el) {
   const caso = el.closest('[data-pnl-caso]'), rec = caso && recDoMapa(caso.dataset.pnlCaso);
   if (!rec || !el.dataset.campo) return;
+  if (el.tagName === 'SELECT') el.blur();
   porCampo(rec, el.dataset.campo, el.dataset.campo === 'status' ? (el.value || 'A MINUTAR') : el.value.trim());
   desenhar();
 }
@@ -3787,7 +3805,7 @@ function ligar() {
     if (tp) invoke('abrir_modelo', { alvo: tp.dataset.template }).catch((e) => avisar(String((e && e.message) || e)));
     if (ev.target.closest('[data-mais-autos]')) { autosParaOCaso(ev.target); return; }
     const lp = ev.target.closest('[data-rec-caso]');
-    if (lp && !ev.target.closest('a, button')) { estado.ajustes.painelAberto = true; estado.selMapa = lp.dataset.recCaso; desenhar(); return; }
+    if (lp && !ev.target.closest('a, button, select, input, textarea')) { estado.ajustes.painelAberto = true; estado.selMapa = lp.dataset.recCaso; desenhar(); return; }
     const pn = ev.target.closest('[data-painel]');
     if (pn) { estado.ajustes.painelAberto = true; estado.selMapa = pn.dataset.painel; gravarAjustes().catch(() => {}); desenhar(); return; }
     // o clique na linha (fora dos botões) abre e fecha a faixa de detalhe, e escolhe o caso no painel
@@ -3809,8 +3827,15 @@ function ligar() {
   $('op_nome').onchange = () => { estado.ajustes.meuNome = $('op_nome').value.trim(); gravarAjustes().catch(() => {}); };
   $('fila').onchange = (ev) => {
     const j = ev.target.closest('[data-juntar]');
-    if (j && j.value) mexerNoCaso(estado.fila.find((x) => x.id === +j.dataset.juntar), j.value);
+    if (j && j.value) { mexerNoCaso(estado.fila.find((x) => x.id === +j.dataset.juntar), j.value); return; }
+    const st = ev.target.closest('[data-status-caso]');
+    if (st) {
+      const rec = recDoMapa(st.dataset.statusCaso);
+      st.blur();
+      if (rec) { porCampo(rec, 'status', st.value || 'A MINUTAR'); filaRedesenho = false; desenhar(); }
+    }
   };
+  $('fila').addEventListener('focusout', () => { if (filaRedesenho) { filaRedesenho = false; desenhar(); } });
   $('bt_colar_reid').onclick = reidColado;
   $('bt_pca_ext_arquivo').onclick = () => pcaJanelaArquivo();
   $('bt_pca_ext_rodar').onclick = () => pcaJanelaRodar().catch((e) => avisar(String((e && e.message) || e)));
