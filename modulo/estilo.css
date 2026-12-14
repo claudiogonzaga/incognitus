@@ -416,6 +416,7 @@ button.info:hover, button.info.fixo { background:var(--m-head); border-color:var
 .acoes-mesa button.ghost:hover:not(:disabled) { border-color:var(--m-head); }
 .acoes-mesa button.confirmar { background:var(--m-ac); border-color:var(--m-ac); color:var(--m-ac-i); }
 .acoes-mesa #ac_ia { margin-left:auto; color:var(--m-soft); font-weight:500; }
+.ml .c-chk { display:flex; align-items:center; justify-content:center; cursor:pointer; align-self:stretch; }
 .ml input[type=checkbox] { width:14px; height:14px; margin:0; accent-color:var(--m-ac); cursor:pointer; vertical-align:middle; }
 
 /* ── o tema avermelhado e o mosaico (18/11/2026, pedido do usuário: "um design meio clássico… a palavra Incognitus com

@@ -152,6 +152,9 @@ async function atualizarRegras(manual) {
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function nomeDe(c) { return c.split(/[\\/]/).pop(); }
 
+const FILTROS_AUTOS = [{ name: 'PDF, Word ou texto', extensions: ['pdf', 'PDF', 'docx', 'DOCX', 'txt', 'TXT'] }];
+const chaveMarcar = (v) => (String(v).startsWith('rec:') ? String(v) : +v);
+
 async function adicionar(caminhos, paraRec) {
   const pdfs = await invoke('expandir_caminhos', { caminhos });
   const ja = new Set(estado.fila.filter((i) => !i.lapide && i.etapa !== 'pronto' && i.etapa !== 'erro').map((i) => i.caminho));
@@ -159,14 +162,30 @@ async function adicionar(caminhos, paraRec) {
   // a Judicial, e a mesa vai junto para mostrá-los. Com `paraRec` ("＋ autos" de um caso da planilha), entram naquele caso.
   const alvo = paraRec && mesa.casos[paraRec] ? mesa.casos[paraRec] : null;
   const guia = alvo ? guiaDoRec(alvo) : (guiaAtual().soPlanilha ? GUIAS[0].id : guiaAtual().id);
-  let novos = 0;
+  const criados = [];
   for (const c of pdfs) if (!ja.has(c)) {
     const it = { id: estado.proximoId++, caminho: c, nome: nomeDe(c), etapa: 'fila', avisos: [], guia };
     if (alvo) it.paraRec = alvo.id;
-    estado.fila.push(it); ja.add(c); novos++;
+    estado.fila.push(it); ja.add(c); criados.push(it);
   }
-  if (novos && guiaAtual().id !== guia) estado.ajustes.guia = guia;
+  if (alvo && criados.length && estado.marcados.delete('rec:' + alvo.id)) criados.forEach((x) => estado.marcados.add(x.id));
+  if (criados.length && guiaAtual().id !== guia) estado.ajustes.guia = guia;
   desenhar();
+  return criados;
+}
+
+/** Escolhe (no próprio clique) e anonimiza os autos de um caso que só existe na planilha. Devolve o mapa, ou null se cancelou. */
+async function anonimizarCasoDaPlanilha(rec) {
+  if (!rec || estado.rodando || !estado.worker) return null;
+  const r = await T.dialog.open({ multiple: true, directory: false, filters: FILTROS_AUTOS });
+  if (!r) return null;
+  const novos = await adicionar(Array.isArray(r) ? r : [r], rec.id);
+  if (!novos.length) return null;
+  estado.soEstes = new Set(novos.map((i) => i.id));
+  await rodar();
+  const it = estado.fila.find((x) => novos.some((n) => n.id === x.id) && x.etapa === 'pronto' && x.saida && x.saida.mapa);
+  if (!it) { avisar('Não consegui anonimizar os autos deste caso.'); return null; }
+  return it.saida.mapa;
 }
 
 function progresso(i) {
@@ -388,6 +407,10 @@ function passarAutos(de, para) {
   delete estado.mpa[mapa];
   if (estado.pca) delete estado.pca[mapa];
   if (estado.selMapa === 'rec:' + para.id) estado.selMapa = mapa;
+  if (estado.marcados.delete('rec:' + para.id)) {
+    const it = estado.fila.find((x) => !x.lapide && x.saida && x.saida.mapa === mapa);
+    if (it) estado.marcados.add(it.id);
+  }
   gravarMesa();
   return true;
 }
@@ -424,6 +447,7 @@ function garantirRec(i) {
       rec = alvo;
       rec.local = { mapa, docs: [] }; mesa.porMapa[mapa] = rec.id;
       if (estado.selMapa === 'rec:' + rec.id) estado.selMapa = mapa;
+      if (estado.marcados.delete('rec:' + rec.id)) estado.marcados.add(i.id);
     }
   }
   delete i.paraRec;
@@ -440,6 +464,7 @@ function garantirRec(i) {
       rec = daPlanilha;
       rec.local = { mapa, docs: [] }; mesa.porMapa[mapa] = rec.id;
       if (estado.selMapa === 'rec:' + rec.id) estado.selMapa = mapa;
+      if (estado.marcados.delete('rec:' + rec.id)) estado.marcados.add(i.id);
     }
   }
   if (!rec) {
@@ -584,7 +609,7 @@ window.SkiaMesa = {
     mesa.casos[rec.id] = rec; gravarMesa();
     return rec;
   },
-  remover(id) { if (estado.selMapa === 'rec:' + id) estado.selMapa = null; delete mesa.casos[id]; gravarMesa(); },
+  remover(id) { if (estado.selMapa === 'rec:' + id) estado.selMapa = null; estado.marcados.delete('rec:' + id); delete mesa.casos[id]; gravarMesa(); },
   /** os autos passam de um caso para a linha de outro ato do mesmo número (13/12/2026) */
   passarAutos: (de, para) => passarAutos(de, para),
 };
@@ -614,6 +639,7 @@ function celulaMinuta(mapa, rec) {
   const m = estado.mpa[mapa];
   if (m && !['pronto', 'erro'].includes(m.etapa)) return '<span class="vz">gerando…</span>';
   if ((m && m.etapa === 'pronto' && m.minuta) || rec.local.minutaReal) return linkBt('data-minuta="' + esc(mapa) + '"', 'abrir', 'Abrir a minuta');
+  if (campo(rec, 'linkMinuta')) return linkFora(campo(rec, 'linkMinuta'), 'abrir', 'Abrir a minuta (Google Docs)');
   return TRACO;   // gerar, refazer e corrigir ficam na barra de ações, para as linhas marcadas
 }
 function celulaTemplate(rec) {
@@ -644,7 +670,7 @@ const CORES_CASO = ['#8a5a2b', '#3f6b5a', '#6b4a7a', '#2f5d7c', '#8a3b3b', '#5b6
 function corCaso(chave) { let h = 0; for (const ch of String(chave)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CORES_CASO[h % CORES_CASO.length]; }
 const CAB_OFICIOS = '<div class="ml cab"><span></span><span>Ofício</span><span>Status</span><span>Autor</span><span>Destinatário</span><span>SIMP</span><span>Assunto</span><span>Minuta</span><span></span></div>';
 const CAB_ATAS = '<div class="ml cab"><span></span><span>SIMP</span><span>Data</span><span>Hora</span><span>Atendido</span><span>Quem atendeu</span><span>Assunto</span><span>Minuta</span><span></span></div>';
-const CAB_MESA = '<div class="ml cab"><span><input type="checkbox" data-marcar-todos="1" title="Marcar todas as linhas" aria-label="Marcar todas"></span><span>PJE</span><span>Requerido</span><span>Status</span><span>Autor</span><span>Prazo</span><span>Minuta</span><span>Template</span><span>Autos</span><span>Pasta do caso</span><span>Retorno</span><span></span></div>';
+const CAB_MESA = '<div class="ml cab"><span class="c-chk"><input type="checkbox" data-marcar-todos="1" title="Marcar todas as linhas" aria-label="Marcar todas"></span><span>PJE</span><span>Requerido</span><span>Status</span><span>Autor</span><span>Prazo</span><span>Minuta</span><span>Template</span><span>Autos</span><span>Pasta do caso</span><span>Retorno</span><span></span></div>';
 function desenhar() {
   const f = $('fila');
   desenharMpa();
@@ -697,7 +723,7 @@ function desenhar() {
       painelDoCard(i) + '</div>';
     const numero = numeroDaLinha(i, rec);
     const pje = '<span class="c-pje" title="' + esc(i.nome) + '">' + (numero ? '<span class="num' + (pronto ? ' anon' : '') + '">' + esc(numero) + '</span>' : '<span class="arq">' + esc(i.nome) + '</span>') + '</span>';
-    const caixa = '<span><input type="checkbox" data-marcar="' + i.id + '"' + (estado.marcados.has(i.id) ? ' checked' : '') + ' aria-label="Marcar esta linha"></span>';
+    const caixa = '<span class="c-chk"><input type="checkbox" data-marcar="' + i.id + '"' + (estado.marcados.has(i.id) ? ' checked' : '') + ' aria-label="Marcar esta linha"></span>';
     const attrs = ' data-id="' + i.id + '"' + (mapa ? ' data-mapa-caso="' + esc(mapa) + '"' : '') + (varios ? ' style="--cor-caso:' + corCaso(c.chave) + '"' : '');
     if (!pronto) {
       // ainda não anonimizado: A MINUTAR, com o andamento
@@ -773,7 +799,8 @@ function desenhar() {
 const linkFora = (url, txt, titulo) => /^https:\/\//.test(String(url || '')) ? '<a class="lk" href="' + esc(url) + '" target="_blank" rel="noopener" title="' + esc(titulo) + '">' + txt + '</a>' : TRACO;
 function linhaDaPlanilha(rec) {
   const chave = 'rec:' + rec.id, s = campo(rec, 'status') || 'A MINUTAR', prazo = campo(rec, 'prazo'), t = campo(rec, 'template');
-  return '<div class="ml item so-planilha' + (estado.selMapa === chave ? ' sel' : '') + '" data-rec-caso="' + esc(chave) + '"><span></span>' +
+  const caixa = '<span class="c-chk"><input type="checkbox" data-marcar="' + esc(chave) + '"' + (estado.marcados.has(chave) ? ' checked' : '') + ' aria-label="Marcar esta linha"></span>';
+  return '<div class="ml item so-planilha' + (estado.selMapa === chave ? ' sel' : '') + '" data-rec-caso="' + esc(chave) + '">' + caixa +
     '<span class="c-pje" title="Só na planilha (' + esc(rec.planilha.aba) + '): sem autos neste computador"><span class="num">' + esc(campo(rec, 'pje') || '—') + '</span></span>' + celulaRequerido(rec) +
     '<span class="c-st">' + seletorStatus(chave, s) + '</span>' +
     '<span class="corta" title="' + esc(campo(rec, 'autor')) + '">' + (esc(campo(rec, 'autor')) || TRACO) + '</span>' +
@@ -820,13 +847,16 @@ function textoVazio(guia) {
 
 // ── a barra de ações (18/11/2026, pedido do usuário: "você seleciona a linha ou as linhas e aplica uma função nelas":
 // anonimizar, desanonimizar, gerar, refazer e corrigir a minuta) ────────────────────────────────────────────────────
-const temMinuta = (mapa) => { const m = estado.mpa[mapa], rec = recDoMapa(mapa); return !!((m && m.etapa === 'pronto' && m.minuta) || (rec && rec.local.minutaReal)); };
+const recTemMinuta = (rec) => !!(rec && ((rec.local && rec.local.minutaReal) || /^https:\/\//.test(String(campo(rec, 'linkMinuta') || ''))));
+const temMinuta = (mapa) => { const m = estado.mpa[mapa]; return !!((m && m.etapa === 'pronto' && m.minuta) || recTemMinuta(recDoMapa(mapa))); };
 function marcadosDaMesa() {
+  if (mesaFechada()) return { itens: [], pendentes: [], casos: [], planilha: [], total: 0 };
   const guia = guiaAtual().id;   // 12/12/2026: só as linhas da guia aberta (o que está marcado em outra guia espera lá)
   const itens = estado.fila.filter((i) => estado.marcados.has(i.id) && !i.lapide && guiaDoItem(i) === guia);
   const pendentes = itens.filter((i) => i.etapa === 'fila' || i.etapa === 'refazer');
   const casos = [...new Set(itens.filter((i) => i.etapa === 'pronto' && i.saida && i.saida.mapa).map((i) => i.saida.mapa))];
-  return { itens, pendentes, casos };
+  const planilha = casosSoNaPlanilha(guia).filter((r) => estado.marcados.has('rec:' + r.id));
+  return { itens, pendentes, casos, planilha, total: itens.length + planilha.length };
 }
 /** Os casos marcados em que a ação cabe: gerar (sem minuta), refazer (com minuta) ou corrigir (minuta gerada nesta sessão). */
 function alvosDaAcao(qual) {
@@ -836,26 +866,38 @@ function alvosDaAcao(qual) {
       .filter((mp) => { if (vistos.has(mp)) return false; vistos.add(mp); const r = recDoMapa(mp);
         return devolvidoAIa(r) && !!String(campo(r, 'feedbackIa') || '').trim() && !casoTrabalhando(mp); });
   }
-  const livres = marcadosDaMesa().casos.filter((mp) => !casoTrabalhando(mp));
+  const mk = marcadosDaMesa(), livres = mk.casos.filter((mp) => !casoTrabalhando(mp));
+  if (!livres.length && mk.total === 1 && mk.planilha.length === 1 && !estado.rodando && estado.worker) {
+    const r = mk.planilha[0], ch = 'rec:' + r.id;
+    if (qual === 'gerar') return recTemMinuta(r) ? [] : [ch];
+    if (qual === 'refazer') return recTemMinuta(r) ? [ch] : [];
+    if (qual === 'corrigir') return [ch];
+  }
   if (qual === 'gerar') return livres.filter((mp) => !temMinuta(mp));
   if (qual === 'refazer') return livres.filter((mp) => temMinuta(mp));
   const comMinuta = livres.filter((mp) => { const m = estado.mpa[mp]; return !!(m && m.etapa === 'pronto' && m.conv && m.minuta); });
   // 12/12/2026: um caso só, sem minuta do 🧠, também se corrige — com a minuta da equipe ou de outra IA (a janela pede o arquivo, o link ou o texto)
-  return comMinuta.length || livres.length !== 1 ? comMinuta : livres;
+  return comMinuta.length || livres.length !== 1 || mk.planilha.length ? comMinuta : livres;
 }
 /** As linhas da guia aberta que ainda não foram anonimizadas. */
 const pendentesDaGuia = () => estado.fila.filter((i) => !i.lapide && (i.etapa === 'fila' || i.etapa === 'refazer') && guiaDoItem(i) === guiaAtual().id);
 function desenharAcoes() {
-  for (const id of [...estado.marcados]) if (!estado.fila.some((i) => i.id === id && !i.lapide)) estado.marcados.delete(id);
+  const soPlVivos = new Set(casosSoNaPlanilha().filter((c) => !guiaPorId(guiaDoRec(c)).soPlanilha).map((c) => 'rec:' + c.id));
+  for (const id of [...estado.marcados]) {
+    const ok = typeof id === 'string' && id.startsWith('rec:') ? soPlVivos.has(id)
+      : estado.fila.some((i) => i.id === id && !i.lapide && !(i.etapa === 'pronto' && i.saida && i.saida.mapa && !primeiroDoMapa(i)));
+    if (!ok) estado.marcados.delete(id);
+  }
   const mk = marcadosDaMesa(), todasPend = pendentesDaGuia().length;
   const guardados = mk.casos.filter((mp) => !estado.autosAnon[mp] && !casoTrabalhando(mp)).length;   // casos de outro dia: anonimizar de novo
-  const n = mk.itens.length ? mk.pendentes.length + guardados : todasPend, lote = estado.lote;
+  const nLocais = mk.pendentes.length + guardados;
+  const n = mk.total ? (nLocais || mk.planilha.length) : todasPend, lote = estado.lote;
   $('sel_n').textContent = lote ? 'Lote: ' + lote.feitos + ' de ' + lote.total + (lote.erros ? ' · ' + lote.erros + ' com erro' : '') + (lote.parar ? ' · parando depois deste' : '')
-    : mk.itens.length ? mk.itens.length + (mk.itens.length === 1 ? ' linha marcada' : ' linhas marcadas') : 'Marque as linhas e aplique:';
+    : mk.total ? mk.total + (mk.total === 1 ? ' linha marcada' : ' linhas marcadas') : 'Marque as linhas e aplique:';
   $('ac_parar_lote').hidden = !lote;
   $('bt_rodar').disabled = estado.rodando || !n || !estado.worker;
   $('bt_rodar').textContent = estado.rodando ? 'Anonimizando…' : 'Anonimizar' + (n ? ' (' + n + ')' : '');
-  $('ac_reid').disabled = mk.casos.length !== 1;
+  $('ac_reid').disabled = mk.casos.length !== 1 || mk.planilha.length > 0;
   for (const [id, qual, rot] of [['ac_gerar', 'gerar', '🧠 Gerar minuta'], ['ac_refazer', 'refazer', '🔁 Refazer minuta'], ['ac_corrigir', 'corrigir', '🔎 Corrigir minuta'],
     ['ac_devolvidos', 'devolvidos', '🤖 Refazer os devolvidos']]) {
     const a = alvosDaAcao(qual).length;
@@ -869,6 +911,12 @@ function desenharAcoes() {
 async function aplicarAcao(qual) {
   const alvos = alvosDaAcao(qual);
   if (!alvos.length || estado.lote) return;
+  if (alvos.length === 1 && String(alvos[0]).startsWith('rec:')) {
+    const mapa = await anonimizarCasoDaPlanilha(recDoMapa(alvos[0]));
+    if (!mapa) return;
+    if (qual === 'corrigir') return abrirPca(mapa);
+    return minutaNoCaso(mapa, true);
+  }
   if (alvos.length > 1) return abrirLote(qual);
   if (qual === 'corrigir') {
     const m0 = estado.mpa[alvos[0]];
@@ -975,7 +1023,8 @@ function desenharPainel() {
           (campo(rec, 'linkPdf') ? '<a class="ac pdf" href="' + esc(campo(rec, 'linkPdf')) + '" target="_blank" rel="noopener">📄 Autos no Drive</a>' : '') +
           '<button type="button" class="ac pas" data-mais-autos="1">＋ Anonimizar os autos aqui</button></div>'
       : '<div class="acoes">' + (temMinuta ? '<button type="button" class="ac min" data-minuta="' + esc(mapa) + '">📝 Minuta</button>'
-          : '<button type="button" class="ac min" data-mpa="' + esc(mapa) + '"' + (m && !['pronto', 'erro'].includes(m.etapa) ? ' disabled' : '') + '>🧠 Gerar minuta</button>') +
+          : (/^https:\/\//.test(String(campo(rec, 'linkMinuta') || '')) ? '<a class="ac min" href="' + esc(campo(rec, 'linkMinuta')) + '" target="_blank" rel="noopener">📝 Minuta</a>' : '') +
+            '<button type="button" class="ac min" data-mpa="' + esc(mapa) + '"' + (m && !['pronto', 'erro'].includes(m.etapa) ? ' disabled' : '') + '>🧠 Gerar minuta</button>') +
         '<button type="button" class="ac min" data-pca-ext="' + esc(mapa) + '"' + (casoTrabalhando(mapa) ? ' disabled' : '') +
           ' title="' + esc(TITULO_PCA) + '">🔎 Pré-corrigir</button>' +
         (estado.pca[mapa] ? '<button type="button" class="ac min" data-pca-ver="' + esc(mapa) + '" title="Abre a conversa da pré-correção deste caso">🔎 Ver a PCA</button>' : '') +
@@ -1705,6 +1754,12 @@ async function rodarFila() {
     if (estado.e2e) registrar('casos: ' + grupos.map((g) => g.itens.length).join(' + '));
     for (const g of grupos) await gravarCaso(g, nomes);
   } finally {
+    for (const x of estado.fila) {
+      if (!x.lapide && x.etapa === 'pronto' && x.saida && x.saida.mapa && !primeiroDoMapa(x) && estado.marcados.delete(x.id)) {
+        const p0 = estado.fila.find((y) => !y.lapide && y.saida && y.saida.mapa === x.saida.mapa);
+        if (p0) estado.marcados.add(p0.id);
+      }
+    }
     estado.rodando = false; estado.soEstes = null; desenhar();
     if (estado.aoParar) { const f = estado.aoParar; estado.aoParar = null; f(); }
   }
@@ -3674,7 +3729,7 @@ function ligar() {
   $('reid_lista').onclick = (ev) => { const b = ev.target.closest('[data-revelar]'); if (b) invoke('revelar', { caminho: b.dataset.revelar }); };
   $('bt_pdfs').onclick = async (ev) => {
     if (ev && ev.isTrusted) estado.autosPara = null;   // o clique de quem usa não é o "＋ autos" de um caso
-    const r = await T.dialog.open({ multiple: true, directory: false, filters: [{ name: 'PDF, Word ou texto', extensions: ['pdf', 'PDF', 'docx', 'DOCX', 'txt', 'TXT'] }] });
+    const r = await T.dialog.open({ multiple: true, directory: false, filters: FILTROS_AUTOS });
     const alvo = estado.autosPara || null; estado.autosPara = null;
     if (r) await adicionar(Array.isArray(r) ? r : [r], alvo);
   };
@@ -3736,16 +3791,26 @@ function ligar() {
     try { await baixarModelo(msg); msg('Modelo pronto, neste computador.'); }
     catch (e) { msg('Não consegui baixar o modelo: ' + (e.message || e)); }
   };
-  $('bt_rodar').onclick = () => {
+  $('bt_rodar').onclick = async () => {
     const p = marcadosDaMesa(), guardados = p.casos.filter((mp) => !estado.autosAnon[mp] && !casoTrabalhando(mp));
     const ids = p.pendentes.map((i) => i.id).concat(guardados.flatMap(devolverAFila));   // os casos guardados marcados são anonimizados de novo
-    estado.soEstes = new Set(p.itens.length ? ids : pendentesDaGuia().map((i) => i.id));   // sem nenhuma marcada: as que faltam na guia aberta
+    if (p.total && !ids.length && p.planilha.length) {
+      if (estado.rodando || !estado.worker) return;
+      const r = await T.dialog.open({ multiple: true, directory: false, filters: FILTROS_AUTOS });
+      if (!r) return;
+      const novos = await adicionar(Array.isArray(r) ? r : [r], p.planilha.length === 1 ? p.planilha[0].id : null);
+      if (!novos.length) return;
+      estado.soEstes = new Set(novos.map((i) => i.id));
+      rodar();
+      return;
+    }
+    estado.soEstes = new Set(p.total ? ids : pendentesDaGuia().map((i) => i.id));   // sem nenhuma marcada: as que faltam na guia aberta
     rodar();
   };
   $('bt_lote_ir').onclick = rodarLote;
   $('bt_lote_cancelar').onclick = () => $('dlg_lote').close();
   $('ac_parar_lote').onclick = () => { if (estado.lote) { estado.lote.parar = true; desenharAcoes(); } };
-  $('ac_reid').onclick = () => { const c = marcadosDaMesa().casos; if (c.length === 1) abrirColar(c[0]); };
+  $('ac_reid').onclick = () => { const mk = marcadosDaMesa(); if (mk.casos.length === 1 && !mk.planilha.length) abrirColar(mk.casos[0]); };
   $('ac_gerar').onclick = () => aplicarAcao('gerar');
   $('ac_refazer').onclick = () => aplicarAcao('refazer');
   $('ac_corrigir').onclick = () => aplicarAcao('corrigir');
@@ -3754,8 +3819,8 @@ function ligar() {
   $('bt_voltar_mesa').onclick = () => mostrarAba('anon');
   $('fila').addEventListener('change', (ev) => {
     const t = ev.target;
-    if (t.matches('[data-marcar]')) { t.checked ? estado.marcados.add(+t.dataset.marcar) : estado.marcados.delete(+t.dataset.marcar); }
-    else if (t.matches('[data-marcar-todos]')) { for (const x of $('fila').querySelectorAll('[data-marcar]')) t.checked ? estado.marcados.add(+x.dataset.marcar) : estado.marcados.delete(+x.dataset.marcar); }
+    if (t.matches('[data-marcar]')) { const k = chaveMarcar(t.dataset.marcar); t.checked ? estado.marcados.add(k) : estado.marcados.delete(k); }
+    else if (t.matches('[data-marcar-todos]')) { for (const x of $('fila').querySelectorAll('[data-marcar]')) { const k = chaveMarcar(x.dataset.marcar); t.checked ? estado.marcados.add(k) : estado.marcados.delete(k); } }
     else return;
     estado.confirmar = null;
     desenhar();
@@ -3777,6 +3842,8 @@ function ligar() {
   $('bt_limpar').onclick = () => { const g = guiaAtual().id;   // só a guia aberta
     estado.fila = estado.fila.filter((i) => guiaDoItem(i) !== g || (!i.lapide && !(i.etapa === 'pronto' && !(i.saida && casoTrabalhando(i.saida.mapa))))); desenhar(); };
   $('fila').onclick = (ev) => {
+    const chkCel = ev.target.closest('.c-chk');
+    if (chkCel) { const cb = chkCel.querySelector('input[type=checkbox]'); if (cb && ev.target !== cb) cb.click(); return; }
     const fx = ev.target.closest('[data-fechar]');
     if (fx) { fecharCard(+fx.dataset.fechar); return; }
     const dz = ev.target.closest('[data-desfazer]');

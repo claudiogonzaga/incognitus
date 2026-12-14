@@ -448,14 +448,21 @@ function abrirAuto(mapa) {
   mostrarSenhaLocal();
   desenharAuto();
 }
-/** Os casos marcados em que a minuta pelo modelo cabe: um caso pronto, sem trabalho em andamento. */
-const autoAlvos = () => marcadosDaMesa().casos.filter((mp) => !casoTrabalhando(mp));
+/** Os casos marcados em que a minuta pelo modelo cabe: um caso pronto, sem trabalho em andamento (ou um caso só da planilha, que pede os autos antes). */
+const autoAlvos = () => {
+  const mk = marcadosDaMesa(), livres = mk.casos.filter((mp) => !casoTrabalhando(mp));
+  if (!livres.length && mk.total === 1 && mk.planilha.length === 1 && !estado.rodando && estado.worker) return ['rec:' + mk.planilha[0].id];
+  return mk.planilha.length ? [] : livres;
+};
 
 async function autoNoCaso() {
   const alvos = autoAlvos();
   if (alvos.length !== 1) return;
   let mp = alvos[0];
-  if (!estado.autosAnon[mp]) {
+  if (String(mp).startsWith('rec:')) {
+    mp = await anonimizarCasoDaPlanilha(recDoMapa(mp));
+    if (!mp) return;
+  } else if (!estado.autosAnon[mp]) {
     const ids = await reanonimizar([mp]);
     const it = estado.fila.find((x) => ids.includes(x.id) && x.etapa === 'pronto' && x.saida);
     if (!it) { avisar('Não consegui anonimizar os autos de novo.'); return; }
